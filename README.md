@@ -15,17 +15,17 @@ opencode  ──►  proxy (on your computer)  ──►  genAI.mil (Gemini)
 ## What you need
 
 - A computer on the **RDTE network** (genAI.mil only works from there).
-- **Python 3.9 or newer.** Nothing else to install.
+- **uv**, the Python tool manager. It installs the right Python for you, so you don't need Python already. (Plain Python 3.9+ also works; see [Without uv](#without-uv).)
 - **opencode** installed.
 - Your genAI.mil **API URL** and an **API key** (see [About the CAC](#about-the-cac)).
 
-Check that Python is installed:
+Check that uv is installed:
 
-| Mac / Linux | Windows (PowerShell) |
-|---|---|
-| `python3 --version` | `py --version` |
+```
+uv --version
+```
 
-If you get "command not found", install Python from [python.org](https://www.python.org/downloads/) or ask your IT team.
+If it isn't, install it from [docs.astral.sh/uv](https://docs.astral.sh/uv/getting-started/installation/) or ask your IT team.
 
 ---
 
@@ -88,9 +88,12 @@ $env:GENAI_MIL_API_KEY = "paste-your-key-here"
 
 Still in the same folder and the same window:
 
-| Mac / Linux | Windows (PowerShell) |
-|---|---|
-| `python3 -m etproxy` | `py -m etproxy` |
+```
+uv run python -m etproxy -c proxy.jsonc
+```
+
+The first time, uv may take a moment to set up Python. After that it starts right away.
+You **don't** need to run `uv init` or `uv sync` first. The repo already has the files uv needs.
 
 You should see something like:
 
@@ -166,7 +169,7 @@ You only do Steps 1, 2 and 5 once. After that, each session is:
 
 1. Open a terminal in the `emulated-tool-proxy` folder.
 2. Set your key (Step 3).
-3. Start the proxy (Step 4) and leave it open.
+3. Run `uv run python -m etproxy -c proxy.jsonc` and leave it open.
 4. Use opencode in another window.
 
 ---
@@ -190,8 +193,11 @@ Also, if you see an error about a **certificate** (`CERTIFICATE_VERIFY_FAILED`),
 
 | What you see | What to try |
 |---|---|
+| `Python was not found; run without arguments to install from the Microsoft Store` | That's Windows' placeholder, not real Python. Use the `uv run ...` command from Step 4 and uv supplies Python for you. |
+| `uv` is not recognized | uv isn't installed, or you need to open a new terminal after installing it. |
+| You ran `uv init` and now have extra files (`main.py`, a different `pyproject.toml`) | Not needed. Delete `main.py` and `.python-version`, and get a fresh copy of `pyproject.toml` from the repo (or just re-download the code). |
 | `upstream URL is required` | You're not in the `emulated-tool-proxy` folder, or `baseURL` in `proxy.jsonc` is empty. |
-| `No module named etproxy` | You're not in the `emulated-tool-proxy` folder. `cd` into it. |
+| `No module named etproxy` | You're not in the `emulated-tool-proxy` folder. `cd` into it (the one with the `etproxy` folder inside). |
 | `Address already in use` | The proxy is already running in another window, or change `"port"` in `proxy.jsonc` **and** `baseURL` in `opencode.jsonc`. |
 | `CERTIFICATE_VERIFY_FAILED` | See the certificate note in [About the CAC](#about-the-cac). |
 | `401` or `403` | The API key is wrong, missing or expired. Redo Step 3 in the proxy's window. |
@@ -199,6 +205,18 @@ Also, if you see an error about a **certificate** (`CERTIFICATE_VERIFY_FAILED`),
 | `upstream unreachable` | The computer can't reach genAI.mil. Check that you're on the RDTE network. |
 | opencode makes up answers instead of using tools | Make sure `"tool_call": true` is set. Then try a bigger model (Pro rather than Flash). |
 | Something else weird | Add `"dir": "logs"` under `"log"` in `proxy.jsonc` and restart. Each request and reply is then saved in a `logs` folder, which makes it much easier to see what went wrong. |
+
+---
+
+## Without uv
+
+If you'd rather use Python directly (3.9 or newer), Step 4 becomes:
+
+| Mac / Linux | Windows |
+|---|---|
+| `python3 -m etproxy -c proxy.jsonc` | `py -m etproxy -c proxy.jsonc` |
+
+On Windows, if you see "Python was not found", real Python isn't installed. Install it from [python.org](https://www.python.org/downloads/) (tick "Add python.exe to PATH"), or use uv instead.
 
 ---
 
