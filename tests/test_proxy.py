@@ -68,7 +68,9 @@ class UnitTests(unittest.TestCase):
         self.assertIn("- timeout?: number", p)
         self.assertIn('- mode?: "a"|"b"', p)
         self.assertIn("- edits?: {old?: string}[]", p)
-        self.assertLess(len(p), len(json.dumps(TOOLS)) / 3)
+        self.assertLess(len(p), len(json.dumps(TOOLS)) / 2)
+        self.assertIn("DO have", p)
+        self.assertIn('{"name": "bash", "arguments": {"command": "ls"', p)
 
     def test_parse_basic_and_parallel(self):
         t = 'Let me look.\n<tool_call>\n{"name":"bash","arguments":{"command":"ls"}}\n</tool_call>\n<tool_call>{"name":"edit","arguments":{"filePath":"a"}}</tool_call>'
@@ -108,6 +110,19 @@ class UnitTests(unittest.TestCase):
         self.assertTrue(new["messages"][0]["content"].startswith("sys\n\n# Tools"))
         self.assertIn('<tool_result name="bash" id="c1">\na.txt', new["messages"][3]["content"])
         self.assertIn('"command": "pwd"', new["messages"][2]["content"])
+
+    def test_placement(self):
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "fix the bug"}]
+        both = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config())
+        self.assertIn("# Tools", both["messages"][0]["content"])
+        self.assertTrue(both["messages"][1]["content"].startswith("fix the bug"))
+        self.assertIn("Reminder: you have working tools", both["messages"][1]["content"])
+        user = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="user"))
+        self.assertEqual(user["messages"][0]["content"], "sys")
+        self.assertTrue(user["messages"][1]["content"].startswith("# Tools"))
+        self.assertIn("fix the bug", user["messages"][1]["content"])
+        system = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="system"))
+        self.assertEqual(system["messages"][1]["content"], "fix the bug")
 
     def test_partial_suffix(self):
         self.assertEqual(em.partial_tag_suffix("hello <tool_"), 6)

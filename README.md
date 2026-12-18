@@ -209,8 +209,26 @@ Also, if you see an error about a **certificate** (`CERTIFICATE_VERIFY_FAILED`),
 | `upstream unreachable` (other) | The computer can't reach genAI.mil. Check that you're on the RDTE network. |
 | A long error ending in `self.rfile.readline(65537)` and `ConnectionResetError` / `WinError 10054` | Harmless. It just means opencode closed a connection. Newer versions of the proxy no longer print it; get the latest code. |
 | `got an HTTPS (TLS) connection on the plain-HTTP port` | In `opencode.jsonc`, `baseURL` must be `http://127.0.0.1:4141/v1`, with `http`, not `https`. |
-| opencode makes up answers instead of using tools | Make sure `"tool_call": true` is set. Then try a bigger model (Pro rather than Flash). |
+| The model says it "doesn't have access" to files or the repo, or makes up answers instead of using tools | See [When the model won't use tools](#when-the-model-wont-use-tools). |
 | Something else weird | Add `"dir": "logs"` under `"log"` in `proxy.jsonc` and restart. Each request and reply is then saved in a `logs` folder, which makes it much easier to see what went wrong. |
+
+---
+
+## When the model won't use tools
+
+The proxy window says `emulating N tools`, but the model answers that it can't see your files. That means it read the instructions and ignored them, or never got them. Try these in order:
+
+1. **Watch what's being sent.** Start the proxy with `--log-prompt`:
+   ```
+   uv run python -m etproxy -c proxy.jsonc --log-prompt
+   ```
+   Ask opencode something again. The proxy window prints every message sent to genAI.mil and the model's reply. Look for:
+   - A `[system]` message that contains `# Tools` and `You DO have real access`. That means the tools were sent.
+   - Your own question, ending with `(Reminder: you have working tools ...)`.
+   - In the reply: `<tool_call>` means it worked. "I don't have access" means the model ignored the instructions.
+2. **genAI.mil may be ignoring system messages.** Some platforms replace them with their own. In `proxy.jsonc`, under `"tools"`, set `"placement": "user"`. This puts the tool instructions inside your message instead. Restart the proxy and try again.
+3. **Use a stronger model.** Pro-class models follow these instructions much more reliably than Flash/Lite ones.
+4. **Start a new opencode session.** If the model already said "I can't access files" earlier in the chat, it tends to repeat itself.
 
 ---
 
