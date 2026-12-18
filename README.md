@@ -216,19 +216,36 @@ Also, if you see an error about a **certificate** (`CERTIFICATE_VERIFY_FAILED`),
 
 ## When the model won't use tools
 
-The proxy window says `emulating N tools`, but the model answers that it can't see your files. That means it read the instructions and ignored them, or never got them. Try these in order:
+The proxy window says `emulating N tools`, but the model answers that "code and git are not attached" or that it has no access. That's genAI.mil's own instructions telling Gemini it can't see files. The proxy works around this in three ways, all on by default:
 
-1. **Watch what's being sent.** Start the proxy with `--log-prompt`:
-   ```
-   uv run python -m etproxy -c proxy.jsonc --log-prompt
-   ```
-   Ask opencode something again. The proxy window prints every message sent to genAI.mil and the model's reply. Look for:
-   - A `[system]` message that contains `# Tools` and `You DO have real access`. That means the tools were sent.
-   - Your own question, ending with `(Reminder: you have working tools ...)`.
-   - In the reply: `<tool_call>` means it worked. "I don't have access" means the model ignored the instructions.
-2. **genAI.mil may be ignoring system messages.** Some platforms replace them with their own. In `proxy.jsonc`, under `"tools"`, set `"placement": "user"`. This puts the tool instructions inside your message instead. Restart the proxy and try again.
-3. **Use a stronger model.** Pro-class models follow these instructions much more reliably than Flash/Lite ones.
-4. **Start a new opencode session.** If the model already said "I can't access files" earlier in the chat, it tends to repeat itself.
+- It explains to the model that it doesn't need anything attached. It only writes a request, and opencode runs it on your computer.
+- It shows the model a short made-up example of a tool call (`"primer": true`).
+- If the model still says it has no access, the proxy quietly asks again once (`"retryOnRefusal": 1`). When this happens the proxy window shows `asking again`. Because of this, replies appear all at once instead of word by word.
+
+If it still refuses:
+
+1. **Start a new opencode session.** Once a chat has "I can't access files" in it, the model tends to repeat it.
+2. **Watch what's sent.** Start the proxy with `--log-prompt`, ask again, and look at the lines between `---- model reply ----` and `---- end of reply ----`. If you see `<tool_call>`, it worked.
+3. **Try `"placement": "user"`** under `"tools"` in `proxy.jsonc`, then restart the proxy.
+4. **Use a Pro model** if you're on Flash or Lite.
+5. **Try native mode.** If genAI.mil supports tool calling directly (another proxy that works with it suggests it might), set `"mode": "native"` under `"tools"`. opencode's real tool definitions are then sent with trimmed descriptions, so it still saves tokens. The proxy window shows `native tools: ... chars`.
+
+---
+
+## Coding rules
+
+`proxy.jsonc` has a `"rules"` list that goes to the model with every request, alongside the tool instructions. The example starts with rules like "keep the existing formatting" and "change only what the task requires, but fix it properly". Add, remove or reword them to suit you:
+
+```jsonc
+"rules": [
+  "Keep the existing formatting, indentation and quote style. Do not reformat untouched lines.",
+  "Change only what the task requires, but fix it properly; don't reformat, rename or restructure code you weren't asked to touch."
+],
+```
+
+If you'd rather keep them in a separate file, put one rule per line in `rules.txt` (next to `proxy.jsonc`) and set `"rulesFile": "rules.txt"`. Restart the proxy after changing rules. The proxy window shows how many rules are active (`N coding rules`).
+
+This works even if genAI.mil ignores opencode's own `AGENTS.md`, because the proxy adds the rules itself.
 
 ---
 

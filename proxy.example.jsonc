@@ -20,14 +20,31 @@
     "clientKey": ""
   },
   "tools": {
+    // "emulate": describe tools in the prompt and read <tool_call> blocks (default).
+    // "native": send opencode's real tool definitions (descriptions trimmed). Use this if
+    // genAI.mil supports function calling directly.
+    "mode": "emulate",
     "maxDescriptionChars": 300,      // trims opencode's long tool descriptions
     "maxParamDescriptionChars": 80,  // 0 drops parameter descriptions
     "allow": [],                     // e.g. ["bash","read","edit","write","glob","grep"]; empty = all
     "stopAfterCall": false,          // true adds "<tool_result" as a stop sequence
     // Where the tool instructions go: "both" (system message + short reminder in your
     // latest message), "system", or "user" (if genAI.mil ignores system messages).
-    "placement": "both"
+    "placement": "both",
+    "primer": true,          // add a tiny made-up example of a tool call before the conversation
+    "retryOnRefusal": 1      // if the model says files "aren't attached", ask it again (0 = off; turns off live streaming)
   },
+  // Coding rules added to every request (next to the tool instructions). Edit freely.
+  // You can also keep them in a text file, one rule per line: "rulesFile": "rules.txt"
+  "rules": [
+    "Change only what the task requires, but fix it properly; don't reformat, rename or restructure code you weren't asked to touch.",
+    "Keep the existing formatting, indentation, quote style, naming and import order. Do not reformat untouched lines.",
+    "Do not rename, move or delete files, functions or variables unless asked.",
+    "Do not add or remove comments, blank lines or whitespace outside the lines you change.",
+    "Use the edit tool for small changes instead of rewriting whole files with write.",
+    "Read a file before editing it, and match its style.",
+    "Ask before deleting files or making large changes."
+  ],
   // dir: save every request/reply to files. prompt: print what is sent to genAI.mil and its reply.
   "log": { "level": "info", "dir": "", "prompt": false }
 }
