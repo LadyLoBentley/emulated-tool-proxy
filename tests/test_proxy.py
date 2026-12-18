@@ -1,0 +1,187 @@
+import json
+import threading
+import unittest
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from etproxy import emulation as em
+from etproxy.config import Config, _strip_jsonc
+from etproxy.server import make_server
+
+TOOLS = [
+    {"type": "function", "function": {
+        "name": "bash",
+        "description": "Executes a given bash command in a persistent shell session. " + "Lots of detail. " * 200,
+        "parameters": {"type": "object", "properties": {
+            "command": {"type": "string", "description": "The command to execute"},
+            "timeout": {"type": "number", "description": "Optional timeout in ms"},
+        }, "required": ["command"]}}},
+    {"type": "function", "function": {
+        "name": "edit", "description": "Edit a file.",
+        "parameters": {"type": "object", "properties": {
+            "filePath": {"type": "string"}, "mode": {"type": "string", "enum": ["a", "b"]},
+            "edits": {"type": "array", "items": {"type": "object", "properties": {"old": {"type": "string"}}}},
+        }, "required": ["filePath"]}}},
+]
+
+
+class FakeUpstream(BaseHTTPRequestHandler):
+    reply_text = ""
+    last_body = None
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        type(self).last_body = body
+        text = type(self).reply_text
+        if body.get("stream"):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            for i in range(0, len(text), 3):  # tiny chunks to split tags
+                ev = {"id": "x", "model": "m", "choices": [{"index": 0, "delta": {"content": text[i:i + 3]}}]}
+                self.wfile.write(f"data: {json.dumps(ev)}\n\n".encode())
+            ev = {"id": "x", "model": "m", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+                  "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}}
+            self.wfile.write(f"data: {json.dumps(ev)}\n\ndata: [DONE]\n\n".encode())
+        else:
+            data = json.dumps({"id": "x", "model": "m", "choices": [
+                {"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+
+def start(srv):
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv
+
+
+class UnitTests(unittest.TestCase):
+    def test_prompt_is_compact(self):
+        p = em.build_tool_prompt(TOOLS)
+        self.assertIn("- command: string — The command to execute", p)
+        self.assertIn("- timeout?: number", p)
+        self.assertIn('- mode?: "a"|"b"', p)
+        self.assertIn("- edits?: {old?: string}[]", p)
+        self.assertLess(len(p), len(json.dumps(TOOLS)) / 3)
+
+    def test_parse_basic_and_parallel(self):
+        t = 'Let me look.\n<tool_call>\n{"name":"bash","arguments":{"command":"ls"}}\n</tool_call>\n<tool_call>{"name":"edit","arguments":{"filePath":"a"}}</tool_call>'
+        vis, calls, errs = em.parse_tool_calls(t)
+        self.assertEqual(vis, "Let me look.")
+        self.assertEqual([c["function"]["name"] for c in calls], ["bash", "edit"])
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"command": "ls"})
+        self.assertEqual(errs, [])
+
+    def test_parse_lenient(self):
+        t = '<tool_call>\n```json\n{"name":"bash","arguments":{"command":"ls"}\n```'  # fence, missing brace, no close tag
+        _, calls, _ = em.parse_tool_calls(t)
+        self.assertEqual(calls[0]["function"]["name"], "bash")
+        _, calls, _ = em.parse_tool_calls('<tool_call>{"name":"bash","arguments":"{\\"command\\":\\"pwd\\"}"}</tool_call>')
+        self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"command": "pwd"})
+
+    def test_parse_garbage_returns_text(self):
+        t = "hi <tool_call>not json</tool_call>"
+        vis, calls, errs = em.parse_tool_calls(t)
+        self.assertEqual((vis, calls, len(errs)), (t, [], 1))
+
+    def test_history_rewrite(self):
+        msgs = [
+            {"role": "system", "content": "sys"},
+            {"role": "user", "content": "do it"},
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": "c1", "type": "function", "function": {"name": "bash", "arguments": '{"command":"ls"}'}},
+                {"id": "c2", "type": "function", "function": {"name": "bash", "arguments": '{"command":"pwd"}'}}]},
+            {"role": "tool", "tool_call_id": "c1", "content": "a.txt"},
+            {"role": "tool", "tool_call_id": "c2", "content": "/home"},
+        ]
+        new = em.rewrite_request({"model": "m", "messages": msgs, "tools": TOOLS, "tool_choice": "auto"}, Config())
+        self.assertNotIn("tools", new)
+        self.assertNotIn("tool_choice", new)
+        roles = [m["role"] for m in new["messages"]]
+        self.assertEqual(roles, ["system", "user", "assistant", "user"])
+        self.assertTrue(new["messages"][0]["content"].startswith("sys\n\n# Tools"))
+        self.assertIn('<tool_result name="bash" id="c1">\na.txt', new["messages"][3]["content"])
+        self.assertIn('"command": "pwd"', new["messages"][2]["content"])
+
+    def test_partial_suffix(self):
+        self.assertEqual(em.partial_tag_suffix("hello <tool_"), 6)
+        self.assertEqual(em.partial_tag_suffix("hello"), 0)
+
+    def test_jsonc(self):
+        s = '{ // c\n "a": "http://x", /* b */ "b": [1,2,], }'
+        self.assertEqual(json.loads(_strip_jsonc(s)), {"a": "http://x", "b": [1, 2]})
+
+
+class EndToEnd(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.up = start(ThreadingHTTPServer(("127.0.0.1", 0), FakeUpstream))
+        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{cls.up.server_address[1]}/v1")
+        cls.px = start(make_server(cfg))
+        cls.url = f"http://127.0.0.1:{cls.px.server_address[1]}/v1/chat/completions"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.px.shutdown(); cls.up.shutdown()
+
+    def post(self, body):
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Authorization": "Bearer k"})
+        with urllib.request.urlopen(req) as r:
+            return r.read().decode()
+
+    def sse(self, raw):
+        out = []
+        for line in raw.splitlines():
+            if line.startswith("data: ") and line[6:] != "[DONE]":
+                out.append(json.loads(line[6:]))
+        return out
+
+    def body(self, stream):
+        return {"model": "m", "stream": stream, "tools": TOOLS,
+                "messages": [{"role": "user", "content": "list files"}]}
+
+    def test_non_stream_tool_call(self):
+        FakeUpstream.reply_text = 'Sure.\n<tool_call>\n{"name":"bash","arguments":{"command":"ls"}}\n</tool_call>'
+        resp = json.loads(self.post(self.body(False)))
+        ch = resp["choices"][0]
+        self.assertEqual(ch["finish_reason"], "tool_calls")
+        self.assertEqual(ch["message"]["content"], "Sure.")
+        self.assertEqual(ch["message"]["tool_calls"][0]["function"]["name"], "bash")
+        self.assertNotIn("tools", FakeUpstream.last_body)
+
+    def test_stream_tool_call(self):
+        FakeUpstream.reply_text = 'Sure, listing.\n<tool_call>\n{"name":"bash","arguments":{"command":"ls"}}\n</tool_call>'
+        chunks = self.sse(self.post(self.body(True)))
+        text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks if c.get("choices"))
+        self.assertEqual(text.strip(), "Sure, listing.")
+        self.assertNotIn("<", text)
+        tcs = [tc for c in chunks for tc in c["choices"][0]["delta"].get("tool_calls", [])]
+        self.assertEqual(len(tcs), 1)
+        self.assertEqual(tcs[0]["index"], 0)
+        self.assertEqual(json.loads(tcs[0]["function"]["arguments"]), {"command": "ls"})
+        self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "tool_calls")
+        self.assertEqual(chunks[-1]["usage"]["total_tokens"], 3)
+
+    def test_stream_plain_text_with_lt(self):
+        FakeUpstream.reply_text = "a < b and <tool is not a call"
+        chunks = self.sse(self.post(self.body(True)))
+        text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks)
+        self.assertEqual(text, FakeUpstream.reply_text)
+        self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+
+    def test_no_tools_passthrough(self):
+        FakeUpstream.reply_text = "hello <tool_call>{\"name\":\"x\"}</tool_call>"
+        b = {"model": "m", "stream": False, "messages": [{"role": "user", "content": "hi"}]}
+        resp = json.loads(self.post(b))
+        self.assertEqual(resp["choices"][0]["message"]["content"], FakeUpstream.reply_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

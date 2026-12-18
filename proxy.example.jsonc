@@ -1,0 +1,26 @@
+// Copy to proxy.jsonc and edit. Comments and trailing commas are fine.
+// "{env:NAME}" in a value is replaced by that environment variable.
+{
+  "listen": { "host": "127.0.0.1", "port": 4141 },
+  "upstream": {
+    // OpenAI-compatible base URL: the part before /chat/completions.
+    // GUESS: fill in the real genAI.mil API URL.
+    "baseURL": "https://YOUR-GENAI-MIL-ENDPOINT/v1",
+    // Leave empty to forward the apiKey that opencode sends.
+    "apiKey": "{env:GENAI_MIL_API_KEY}",
+    "headers": {},          // extra headers the endpoint needs, if any
+    "stream": true,         // set false if the endpoint can't stream
+    "timeout": 600,
+    // TLS. DoD endpoints usually need the DoD root CAs, which are not in the default trust store.
+    "caFile": "",           // PEM bundle of extra CAs
+    "clientCert": "",       // PEM client cert for mutual TLS (a file, not a CAC card)
+    "clientKey": ""
+  },
+  "tools": {
+    "maxDescriptionChars": 300,      // trims opencode's long tool descriptions
+    "maxParamDescriptionChars": 80,  // 0 drops parameter descriptions
+    "allow": [],                     // e.g. ["bash","read","edit","write","glob","grep"]; empty = all
+    "stopAfterCall": false           // true adds "<tool_result" as a stop sequence
+  },
+  "log": { "level": "info", "dir": "" }  // dir: dump every request/reply for debugging
+}
