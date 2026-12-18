@@ -112,6 +112,7 @@ def load(argv=None) -> Config:
     p.add_argument("--desc-chars", type=int); p.add_argument("--param-desc-chars", type=int)
     p.add_argument("--stop-after-call", action="store_true")
     p.add_argument("--log-level"); p.add_argument("--log-dir")
+    p.add_argument("--check", action="store_true", help="print the settings in use and exit")
     a = p.parse_args(argv)
 
     cfg = Config()
@@ -146,8 +147,6 @@ def load(argv=None) -> Config:
     if not cfg.upstream_url:
         p.error(f"upstream URL is required (upstream.baseURL, ETP_UPSTREAM_URL or --upstream-url); looked in {url_from}")
     cfg.upstream_url = cfg.upstream_url.rstrip("/")
-    if "YOUR-GENAI-MIL-ENDPOINT" in cfg.upstream_url.upper():
-        p.error(f"the upstream URL is still the example value ({cfg.upstream_url}), "
-                f"taken from {url_from}. Put your genAI.mil API address there.")
     cfg.upstream_url_source = url_from
+    cfg.check_only = a.check
     return cfg
