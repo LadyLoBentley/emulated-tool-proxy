@@ -185,3 +185,53 @@ class EndToEnd(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ErrorHandling(unittest.TestCase):
+    def test_dns_failure_is_explained(self):
+        import urllib.error
+        from etproxy.server import Handler  # noqa: F401
+        cfg = Config(port=0, upstream_url="http://no-such-host.invalid/v1")
+        px = start(make_server(cfg))
+        try:
+            url = f"http://127.0.0.1:{px.server_address[1]}/v1/chat/completions"
+            req = urllib.request.Request(url, data=b'{"messages":[]}', headers={"Content-Type": "application/json"})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req)
+            self.assertEqual(ctx.exception.code, 502)
+            self.assertIn("can't find the host 'no-such-host.invalid'", ctx.exception.read().decode())
+        finally:
+            px.shutdown()
+
+    def test_client_reset_is_quiet(self):
+        import socket
+        cfg = Config(port=0, upstream_url="http://127.0.0.1:9/v1")
+        px = start(make_server(cfg))
+        try:
+            with self.assertNoLogs("etproxy", level="WARNING"):
+                for _ in range(3):
+                    s = socket.create_connection(px.server_address)
+                    s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+                    s.send(b"GET /hea")
+                    s.close()  # RST mid-request
+                import time; time.sleep(0.3)
+        finally:
+            px.shutdown()
+
+    def test_tls_on_http_port_is_explained(self):
+        import socket
+        cfg = Config(port=0, upstream_url="http://127.0.0.1:9/v1")
+        px = start(make_server(cfg))
+        try:
+            with self.assertLogs("etproxy", level="WARNING") as logs:
+                s = socket.create_connection(px.server_address)
+                s.send(b"\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03\r\n\r\n")
+                s.recv(1000); s.close()
+            self.assertIn("must start with http://", "\n".join(logs.output))
+        finally:
+            px.shutdown()
+
+    def test_placeholder_url_rejected(self):
+        from etproxy.config import load
+        with self.assertRaises(SystemExit):
+            load(["--upstream-url", "https://YOUR-GENAI-MIL-ENDPOINT/v1"])

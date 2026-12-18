@@ -202,7 +202,11 @@ Also, if you see an error about a **certificate** (`CERTIFICATE_VERIFY_FAILED`),
 | `CERTIFICATE_VERIFY_FAILED` | See the certificate note in [About the CAC](#about-the-cac). |
 | `401` or `403` | The API key is wrong, missing or expired. Redo Step 3 in the proxy's window. |
 | `404` | The `baseURL` is probably wrong. Check the part before `/chat/completions`. |
-| `upstream unreachable` | The computer can't reach genAI.mil. Check that you're on the RDTE network. |
+| `can't find the host` or `urlopen error [Errno 11001] getaddrinfo failed` | The computer can't look up genAI.mil's address. Check, in this order: (1) `baseURL` in `proxy.jsonc` is the real genAI.mil address, typed exactly; (2) this computer is on the RDTE network or VPN; (3) whether your network needs a web proxy. If it does, put it in `"proxy"` under `upstream` in `proxy.jsonc` (ask IT for the address). |
+| `baseURL is still the example value` | Put your real genAI.mil address in `proxy.jsonc` (Step 2). |
+| `upstream unreachable` (other) | The computer can't reach genAI.mil. Check that you're on the RDTE network. |
+| A long error ending in `self.rfile.readline(65537)` and `ConnectionResetError` / `WinError 10054` | Harmless. It just means opencode closed a connection. Newer versions of the proxy no longer print it; get the latest code. |
+| `got an HTTPS (TLS) connection on the plain-HTTP port` | In `opencode.jsonc`, `baseURL` must be `http://127.0.0.1:4141/v1`, with `http`, not `https`. |
 | opencode makes up answers instead of using tools | Make sure `"tool_call": true` is set. Then try a bigger model (Pro rather than Flash). |
 | Something else weird | Add `"dir": "logs"` under `"log"` in `proxy.jsonc` and restart. Each request and reply is then saved in a `logs` folder, which makes it much easier to see what went wrong. |
 

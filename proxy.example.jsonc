@@ -11,6 +11,9 @@
     "headers": {},          // extra headers the endpoint needs, if any
     "stream": true,         // set false if the endpoint can't stream
     "timeout": 600,
+    // Web proxy to reach genAI.mil, if your network needs one, e.g. "http://proxy.example.mil:8080".
+    // Leave empty to use HTTPS_PROXY or the Windows proxy settings.
+    "proxy": "",
     // TLS. DoD endpoints usually need the DoD root CAs, which are not in the default trust store.
     "caFile": "",           // PEM bundle of extra CAs
     "clientCert": "",       // PEM client cert for mutual TLS (a file, not a CAC card)

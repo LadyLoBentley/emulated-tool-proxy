@@ -18,6 +18,7 @@ class Config:
     upstream_headers: dict = field(default_factory=dict)
     upstream_stream: bool = True    # stream from upstream when the client streams
     timeout: float = 600.0
+    upstream_proxy: str = ""        # e.g. http://proxy.example.mil:8080; empty = env vars / system settings
     ca_file: str = ""               # extra CA bundle (PEM), e.g. DoD root CAs
     client_cert: str = ""           # client certificate (PEM) for mutual TLS
     client_key: str = ""            # its private key (PEM); empty if inside client_cert
@@ -75,7 +76,7 @@ def load_file(cfg: Config, path: str) -> None:
         "host": listen.get("host"), "port": listen.get("port"),
         "upstream_url": up.get("baseURL"), "upstream_api_key": up.get("apiKey"),
         "upstream_headers": up.get("headers"), "upstream_stream": up.get("stream"),
-        "timeout": up.get("timeout"), "ca_file": up.get("caFile"),
+        "timeout": up.get("timeout"), "ca_file": up.get("caFile"), "upstream_proxy": up.get("proxy"),
         "client_cert": up.get("clientCert"), "client_key": up.get("clientKey"),
         "desc_chars": tools.get("maxDescriptionChars"), "param_desc_chars": tools.get("maxParamDescriptionChars"),
         "tools_allow": tools.get("allow"), "stop_after_call": tools.get("stopAfterCall"),
@@ -92,7 +93,7 @@ ENV = {
     "ETP_HOST": ("host", str), "ETP_PORT": ("port", int),
     "ETP_UPSTREAM_URL": ("upstream_url", str), "ETP_UPSTREAM_API_KEY": ("upstream_api_key", str),
     "ETP_UPSTREAM_STREAM": ("upstream_stream", _bool), "ETP_TIMEOUT": ("timeout", float),
-    "ETP_CA_FILE": ("ca_file", str), "ETP_CLIENT_CERT": ("client_cert", str), "ETP_CLIENT_KEY": ("client_key", str),
+    "ETP_UPSTREAM_PROXY": ("upstream_proxy", str), "ETP_CA_FILE": ("ca_file", str), "ETP_CLIENT_CERT": ("client_cert", str), "ETP_CLIENT_KEY": ("client_key", str),
     "ETP_DESC_CHARS": ("desc_chars", int), "ETP_PARAM_DESC_CHARS": ("param_desc_chars", int),
     "ETP_TOOLS_ALLOW": ("tools_allow", lambda s: [x.strip() for x in s.split(",") if x.strip()]),
     "ETP_STOP_AFTER_CALL": ("stop_after_call", _bool),
@@ -107,7 +108,7 @@ def load(argv=None) -> Config:
     p.add_argument("--upstream-url"); p.add_argument("--upstream-api-key")
     p.add_argument("--header", action="append", default=[], help="extra upstream header 'Name: value' (repeatable)")
     p.add_argument("--no-upstream-stream", action="store_true")
-    p.add_argument("--ca-file"); p.add_argument("--client-cert"); p.add_argument("--client-key")
+    p.add_argument("--upstream-proxy"); p.add_argument("--ca-file"); p.add_argument("--client-cert"); p.add_argument("--client-key")
     p.add_argument("--desc-chars", type=int); p.add_argument("--param-desc-chars", type=int)
     p.add_argument("--stop-after-call", action="store_true")
     p.add_argument("--log-level"); p.add_argument("--log-dir")
@@ -121,7 +122,7 @@ def load(argv=None) -> Config:
         if os.environ.get(name):
             setattr(cfg, attr, conv(os.environ[name]))
     for attr in ("host", "port", "upstream_url", "upstream_api_key", "desc_chars", "param_desc_chars", "log_level", "log_dir",
-                 "ca_file", "client_cert", "client_key"):
+                 "ca_file", "client_cert", "client_key", "upstream_proxy"):
         v = getattr(a, attr)
         if v is not None:
             setattr(cfg, attr, v)
@@ -135,4 +136,7 @@ def load(argv=None) -> Config:
     if not cfg.upstream_url:
         p.error("upstream URL is required (upstream.baseURL, ETP_UPSTREAM_URL or --upstream-url)")
     cfg.upstream_url = cfg.upstream_url.rstrip("/")
+    if "YOUR-" in cfg.upstream_url.upper():
+        p.error(f"upstream.baseURL is still the example value ({cfg.upstream_url}). "
+                "Put your genAI.mil API address in proxy.jsonc.")
     return cfg
