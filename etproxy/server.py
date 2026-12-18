@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
 import ssl
+import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -48,6 +51,37 @@ def ssl_context(cfg: Config) -> ssl.SSLContext:
     return _ssl_cache[key]
 
 
+_opener_cache = {}
+
+
+def opener(cfg: Config):
+    key = (cfg.upstream_proxy, cfg.ca_file, cfg.client_cert, cfg.client_key)
+    if key not in _opener_cache:
+        handlers = [urllib.request.HTTPSHandler(context=ssl_context(cfg))]
+        if cfg.upstream_proxy:
+            handlers.append(urllib.request.ProxyHandler({"http": cfg.upstream_proxy, "https": cfg.upstream_proxy}))
+        # Otherwise urllib uses HTTP(S)_PROXY env vars, or the Windows/macOS system proxy settings.
+        _opener_cache[key] = urllib.request.build_opener(*handlers)
+    return _opener_cache[key]
+
+
+def explain_unreachable(cfg: Config, e: OSError) -> str:
+    """Turn a low-level network error into advice a person can act on."""
+    reason = getattr(e, "reason", e)
+    host = urllib.parse.urlsplit(cfg.upstream_url).hostname or cfg.upstream_url
+    if isinstance(reason, socket.gaierror) or getattr(reason, "errno", None) in (11001, 11004, -2, -3, 8):
+        return (f"can't find the host '{host}' (DNS lookup failed: {reason}). Check upstream.baseURL in "
+                f"proxy.jsonc, that this computer is on the RDTE network, and whether you need upstream.proxy.")
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return (f"TLS certificate for '{host}' is not trusted ({reason.verify_message}). "
+                f"Set upstream.caFile to a PEM bundle of the DoD root CAs.")
+    if isinstance(reason, ConnectionRefusedError):
+        return f"'{host}' refused the connection. Check the port in upstream.baseURL."
+    if isinstance(reason, (TimeoutError, socket.timeout)):
+        return f"timed out talking to '{host}'. Check the network, or raise upstream.timeout."
+    return f"upstream unreachable: {e}"
+
+
 def upstream_open(cfg: Config, path: str, body: dict | None, auth: str | None, method: str = "POST"):
     headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
     if cfg.upstream_api_key:
@@ -58,7 +92,7 @@ def upstream_open(cfg: Config, path: str, body: dict | None, auth: str | None, m
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(cfg.upstream_url + path, data=data, headers=headers, method=method)
     try:
-        return urllib.request.urlopen(req, timeout=cfg.timeout, context=ssl_context(cfg))
+        return opener(cfg).open(req, timeout=cfg.timeout)
     except urllib.error.HTTPError as e:
         raise UpstreamError(e.code, e.read()) from None
 
@@ -105,6 +139,12 @@ class Handler(BaseHTTPRequestHandler):
     cfg: Config  # set by make_server
     protocol_version = "HTTP/1.1"
 
+    def send_error(self, code, message=None, explain=None):
+        if code == 400 and self.raw_requestline[:1] == b"\x16":
+            log.warning("got an HTTPS (TLS) connection on the plain-HTTP port. In opencode.jsonc, "
+                        "baseURL must start with http:// not https://")
+        super().send_error(code, message, explain)
+
     def log_message(self, fmt, *args):
         log.debug("%s - " + fmt, self.address_string(), *args)
 
@@ -124,6 +164,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
         self.close_connection = True
+        self._sse_started = True
 
     def _sse(self, obj) -> None:
         payload = obj if isinstance(obj, str) else json.dumps(obj, ensure_ascii=False)
@@ -143,7 +184,9 @@ class Handler(BaseHTTPRequestHandler):
             except UpstreamError as e:
                 self._send_json(e.status, e.body)
             except OSError as e:
-                self._error(502, f"upstream unreachable: {e}")
+                msg = explain_unreachable(self.cfg, e)
+                log.error(msg)
+                self._error(502, msg)
         elif path in ("", "/health"):
             self._send_json(200, {"ok": True})
         else:
@@ -159,6 +202,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(400, "invalid JSON body")
 
         cfg = self.cfg
+        self._sse_started = False
         if cfg.tools_allow and body.get("tools"):
             body["tools"] = [t for t in body["tools"] if (t.get("function") or t).get("name") in cfg.tools_allow]
         had_tools = bool(body.get("tools"))
@@ -184,7 +228,12 @@ class Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             log.info("client disconnected")
         except OSError as e:
-            self._error(502, f"upstream unreachable: {e}")
+            msg = explain_unreachable(cfg, e)
+            log.error(msg)
+            if not self._sse_started:
+                self._error(502, msg)
+            else:
+                self._sse({"error": {"message": msg, "type": "proxy_error"}})
 
     # ---- non-streaming upstream ----
     def _non_stream(self, new: dict, auth, had_tools: bool, client_stream: bool):
@@ -293,8 +342,21 @@ class Handler(BaseHTTPRequestHandler):
         self._sse("[DONE]")
 
 
+_DISCONNECTS = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, TimeoutError, socket.timeout)
+
+
+class Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):
+        err = sys.exc_info()[1]
+        if isinstance(err, _DISCONNECTS):
+            # Normal when opencode closes or drops a connection (on Windows: WinError 10053/10054).
+            log.debug("client %s closed the connection: %s", client_address[0], err)
+            return
+        log.exception("error handling request from %s", client_address[0])
+
+
 def make_server(cfg: Config) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (Handler,), {"cfg": cfg})
-    srv = ThreadingHTTPServer((cfg.host, cfg.port), handler)
+    srv = Server((cfg.host, cfg.port), handler)
     srv.daemon_threads = True
     return srv
