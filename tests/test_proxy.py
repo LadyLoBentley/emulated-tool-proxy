@@ -182,9 +182,9 @@ class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.up = start(ThreadingHTTPServer(("127.0.0.1", 0), FakeUpstream))
-        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{cls.up.server_address[1]}/v1", retry_refusals=0)
+        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{cls.up.server_address[1]}/v1", retry_refusals=0, tool_mode="emulate")
         cls.px = start(make_server(cfg))
-        rcfg = Config(port=0, upstream_url=cfg.upstream_url)
+        rcfg = Config(port=0, upstream_url=cfg.upstream_url, tool_mode="emulate")
         cls.px_retry = start(make_server(rcfg))
         cls.url_retry = f"http://127.0.0.1:{cls.px_retry.server_address[1]}/v1/chat/completions"
         cls.url = f"http://127.0.0.1:{cls.px.server_address[1]}/v1/chat/completions"
@@ -548,3 +548,11 @@ class ContextMode(unittest.TestCase):
         self.assertEqual((ch["finish_reason"], ch["message"]["content"]), ("stop", "It is a calculator."))
         ch = self.ask([{"role": "user", "content": "hi"}])
         self.assertIn("workspace", ch["message"]["content"])
+
+
+class Defaults(unittest.TestCase):
+    def test_context_is_default_in_code_and_example(self):
+        from etproxy.config import load_file
+        self.assertEqual(Config().tool_mode, "context")
+        c = Config(tool_mode="emulate"); load_file(c, "proxy.example.jsonc")
+        self.assertEqual(c.tool_mode, "context")

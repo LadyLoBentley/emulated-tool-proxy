@@ -29,7 +29,7 @@ class Config:
     tools_allow: list = field(default_factory=list)  # empty = expose all tools
     stop_after_call: bool = False
     rules: list = field(default_factory=list)  # coding rules added to every request
-    tool_mode: str = "emulate"      # emulate | native | context (proxy reads files, model writes edit blocks)
+    tool_mode: str = "context"      # emulate | native | context (proxy reads files, model writes edit blocks)
     workspace: str = ""             # context mode: project root; empty = taken from opencode's prompt
     context_max_listed: int = 400   # context mode: files listed by name
     context_max_chars: int = 60000  # context mode: total characters of file contents per request
