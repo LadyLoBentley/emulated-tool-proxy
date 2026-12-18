@@ -402,7 +402,8 @@ class Handler(BaseHTTPRequestHandler):
                 req["messages"] = [m for m in req["messages"] if m["role"] != "system"]
                 req["messages"][0] = em._prepend_text(req["messages"][0], system + "\n\n---\n\n")
             _dump(cfg, "context-request", req)
-            log.info("context mode: round %d, %d file(s) shown: %s", round_no + 1, len(shown), ", ".join(shown) or "-")
+            log.info("context mode: round %d, project %s, %d file(s) sent: %s", round_no + 1, root, len(shown),
+                     ", ".join(shown) or "none")
             if cfg.log_prompt:
                 log.info("---- prompt sent to genAI.mil (%d messages) ----", len(req["messages"]))
                 for m in req["messages"]:
@@ -421,6 +422,15 @@ class Handler(BaseHTTPRequestHandler):
                 log.info("---- model reply ----\n%s\n---- end of reply ----", reply)
 
             explanation, edits, deletes, runs, needs = cm.parse_reply(reply, root)
+            if not edits and not needs and not deletes and not runs and round_no < cfg.context_rounds:
+                # The model talks about files it wasn't shown: fetch them and ask again.
+                missing = [f for f in cm.unseen_mentions(reply, root, shown, cfg) if f not in extra]
+                if missing:
+                    log.info("context mode: model mentioned files it hasn't seen, adding %s", ", ".join(missing))
+                    extra += missing
+                    notes = notes + [{"role": "assistant", "content": reply}, {"role": "user", "content":
+                                     "I've added those files above. Please continue with the task."}]
+                    continue
             if needs and not edits and round_no < cfg.context_rounds:
                 new = [n for n in needs if n not in extra]
                 log.info("context mode: model asked for %s", ", ".join(needs))

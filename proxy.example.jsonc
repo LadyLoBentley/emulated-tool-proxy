@@ -43,7 +43,9 @@
     "workspace": "",          // project folder; empty = the folder opencode is running in
     "include": [],            // files always shown, e.g. ["README.md", "package.json"]
     "maxChars": 60000,        // total characters of file contents sent per request
-    "maxFileChars": 30000     // longest single file shown
+    "maxFileChars": 30000,    // longest single file shown
+    "autoInclude": true,      // also send small files (shallow ones first) until maxChars is used
+    "autoMaxFileChars": 12000 // largest file sent automatically
   },
   // Coding rules added to every request (next to the tool instructions). Edit freely.
   // You can also keep them in a text file, one rule per line: "rulesFile": "rules.txt"

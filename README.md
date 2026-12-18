@@ -253,10 +253,10 @@ In context mode the model never hears about tools at all, so genAI.mil's instruc
 Context mode is the **default**. When the proxy starts, check that the first lines say `=== TOOL MODE: CONTEXT ...`. If they don't, your `proxy.jsonc` probably has `"mode": "emulate"` under `"tools"`. Change it to `"context"`, or start with `--tool-mode context`.
 
 Tips:
-- **Mention the files** you want worked on (for example "fix the bug in src/app.py"). The model can also ask for files it needs.
-- The proxy window shows which files it sent (`context mode: round 1, 2 file(s) shown: ...`) and what it's applying.
+- **Which files get sent:** files you mention (by path, by name, or by name without the extension, like "app"), files the model asks for or talks about, and then other small files until the `maxChars` budget is used. On small projects that means the whole project.
+- The proxy window shows each file it sent and why (`context mode: round 1, project ..., 3 file(s) sent: src/app.py (mentioned), README.md (auto), ...`).
 - If the window says it can't find the project folder, set `"workspace"` under `"context"` in `proxy.jsonc` to your project folder.
-- Big projects: only file *names* are listed. File contents are sent only for the files mentioned, up to `maxChars`.
+- Big projects: mentioned files come first, and everything is capped at `maxChars` characters per request. Raise it if your model allows more. Set `"autoInclude": false` under `"context"` to send only mentioned files.
 
 ---
 

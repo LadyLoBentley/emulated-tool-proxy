@@ -129,18 +129,24 @@ def read_file(root: str, rel: str):
 
 
 def mentioned_files(text: str, files: list[str]) -> list[str]:
+    """Files named in `text` by path, file name, or (if unique) name without extension."""
     hits = []
-    low = text.lower()
-    by_base = {}
+    low = text.lower().replace("\\", "/")
+    by_base, by_stem = {}, {}
     for f in files:
-        by_base.setdefault(os.path.basename(f).lower(), []).append(f)
+        base = os.path.basename(f).lower()
+        by_base.setdefault(base, []).append(f)
+        by_stem.setdefault(os.path.splitext(base)[0], []).append(f)
     for f in files:
         if f.lower() in low:
             hits.append(f)
     for base, paths in by_base.items():
-        if len(base) > 3 and re.search(r"(?<![\w./-])" + re.escape(base) + r"(?![\w-])", low):
-            if len(paths) <= 3:
-                hits.extend(p for p in paths if p not in hits)
+        if len(base) > 3 and len(paths) <= 3 and re.search(r"(?<![\w-])" + re.escape(base) + r"(?![\w-])", low):
+            hits.extend(p for p in paths if p not in hits)
+    for stem, paths in by_stem.items():
+        if len(stem) >= 4 and len(paths) == 1 and paths[0] not in hits and \
+                re.search(r"(?<![\w./-])" + re.escape(stem) + r"(?![\w./-])", low):
+            hits.append(paths[0])
     return hits
 
 
@@ -206,12 +212,35 @@ def render_history(messages: list, root: str) -> list:
 def build_context(root: str, history: list, extra: list[str], cfg) -> str:
     files = list_files(root, cfg.context_max_listed)
     recent_text = "\n".join(m["content"] for m in history[-6:] if isinstance(m.get("content"), str))
-    wanted = []
-    for f in list(extra) + mentioned_files(recent_text, files):
+    wanted, why = [], {}
+    def want(f, reason):
         if f not in wanted:
             wanted.append(f)
+            why[f] = reason
+    for f in extra:
+        want(f, "asked for")
+    for f in mentioned_files(recent_text, files):
+        want(f, "mentioned")
     for pattern in cfg.context_include:
-        wanted += [f for f in files if fnmatch.fnmatch(f, pattern) and f not in wanted]
+        for f in files:
+            if fnmatch.fnmatch(f, pattern):
+                want(f, "include")
+    if getattr(cfg, "context_auto", True):
+        # Fill the rest of the budget with small files, shallow ones first.
+        def size(f):
+            try:
+                return os.path.getsize(abs_path(root, f))
+            except OSError:
+                return 1 << 30
+        used = sum(min(size(f), cfg.context_max_file_chars) for f in wanted)
+        for f in sorted(files, key=lambda f: (f.count("/"), size(f))):
+            sz = size(f)
+            if f in wanted or sz > cfg.context_auto_max_file_chars:
+                continue
+            if used + sz > cfg.context_max_chars:
+                break
+            used += sz
+            want(f, "auto")
 
     parts = ["# Files in my project",  "\n".join(files) or "(empty)"]
     budget = cfg.context_max_chars
@@ -227,7 +256,7 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
             parts.append(f"# {rel}\n(not shown: context budget used up)")
             continue
         budget -= len(text)
-        shown.append(rel)
+        shown.append(f"{rel} ({why.get(rel, '?')})")
         parts.append(f"# {rel}\n```\n{text}\n```")
     return "Here is my code:\n\n" + "\n\n".join(parts), shown
 
@@ -235,6 +264,13 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
 # --------------------------------------------------------------------------
 # Parsing the model's reply
 # --------------------------------------------------------------------------
+
+def unseen_mentions(reply: str, root: str, shown: list[str], cfg) -> list[str]:
+    """Project files the model talks about but hasn't been shown."""
+    files = list_files(root, cfg.context_max_listed)
+    seen = {s.split(" (")[0] for s in shown}
+    return [f for f in mentioned_files(reply, files) if f not in seen]
+
 
 def parse_reply(text: str, root: str):
     edits = []

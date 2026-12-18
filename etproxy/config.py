@@ -35,6 +35,8 @@ class Config:
     context_max_chars: int = 60000  # context mode: total characters of file contents per request
     context_max_file_chars: int = 30000
     context_include: list = field(default_factory=list)  # globs always shown, e.g. ["README.md"]
+    context_auto: bool = True       # context mode: also send small files until maxChars is used
+    context_auto_max_file_chars: int = 12000  # context mode: largest file sent automatically
     context_rounds: int = 3         # context mode: extra model calls for NEED / fixing blocks
     tool_placement: str = "both"    # system | user | both (system + short reminder in the last user message)
     tool_reminder: bool = True
@@ -90,7 +92,8 @@ def load_file(cfg: Config, path: str) -> None:
     ctx = data.get("context") or {}
     for key, attr in (("workspace", "workspace"), ("maxFilesListed", "context_max_listed"),
                       ("maxChars", "context_max_chars"), ("maxFileChars", "context_max_file_chars"),
-                      ("include", "context_include"), ("rounds", "context_rounds")):
+                      ("include", "context_include"), ("rounds", "context_rounds"),
+                      ("autoInclude", "context_auto"), ("autoMaxFileChars", "context_auto_max_file_chars")):
         if ctx.get(key) is not None:
             setattr(cfg, attr, _env_expand(ctx[key]))
     rules = list(data.get("rules") or [])
