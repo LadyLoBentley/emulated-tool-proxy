@@ -9,7 +9,8 @@ def main(argv=None):
     logging.basicConfig(level=cfg.log_level.upper(), format="%(asctime)s %(levelname)s %(message)s")
     srv = make_server(cfg)
     logging.getLogger("etproxy").info(
-        "emulated tool proxy on http://%s:%d/v1 -> %s", cfg.host, cfg.port, cfg.upstream_url)
+        "emulated tool proxy on http://%s:%d/v1 -> %s (from %s)", cfg.host, cfg.port, cfg.upstream_url,
+        getattr(cfg, "upstream_url_source", "?"))
     import urllib.request
     if cfg.upstream_proxy:
         logging.getLogger("etproxy").info("using upstream proxy %s", cfg.upstream_proxy)
