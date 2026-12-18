@@ -1,0 +1,11 @@
+[project]
+name = "emulated-tool-proxy"
+version = "0.1.0"
+description = "Emulated tool calling proxy for opencode"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []  # standard library only
+
+[tool.uv]
+# Nothing to build or install; `uv run python -m etproxy` runs it from this folder.
+package = false

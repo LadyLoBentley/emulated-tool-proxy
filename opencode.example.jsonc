@@ -1,19 +1,19 @@
 {
   "$schema": "https://opencode.ai/config.json",
   "provider": {
-    "genai-mil": {
+    "etp": {
       "npm": "@ai-sdk/openai-compatible",
       "name": "genAI.mil (emulated tools)",
       "options": {
         "baseURL": "http://127.0.0.1:4141/v1",
-        // Forwarded to genAI.mil unless proxy.jsonc sets upstream.apiKey.
-        "apiKey": "{env:GENAI_MIL_API_KEY}"
+        // Placeholder: the real genAI.mil key is set in proxy.jsonc.
+        "apiKey": "local"
       },
       "models": {
         // GUESS: use the model id genAI.mil actually lists.
-        "gemini-2.5-pro": { "name": "Gemini 2.5 Pro (emulated tools)", "tool_call": true }
+        "gemini-2.5-pro": { "name": "Gemini 2.5 Pro (emulated tools)", "tool_call": true, "limit": { "context": 128000, "output": 8192 } }
       }
     }
   },
-  "model": "genai-mil/gemini-2.5-pro"
+  "model": "etp/gemini-2.5-pro"
 }
