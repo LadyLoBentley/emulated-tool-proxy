@@ -69,7 +69,7 @@ def _bool(v) -> bool:
 
 
 def load_file(cfg: Config, path: str) -> None:
-    with open(path, encoding="utf-8") as f:
+    with open(path, encoding="utf-8-sig") as f:  # -sig: tolerate Notepad's BOM
         data = json.loads(_strip_jsonc(f.read()))
     listen, up, tools, log = (data.get(k) or {} for k in ("listen", "upstream", "tools", "log"))
     mapping = {
@@ -116,8 +116,18 @@ def load(argv=None) -> Config:
 
     cfg = Config()
     path = a.config or ("proxy.jsonc" if os.path.exists("proxy.jsonc") else None)
+    url_from = "nowhere"
     if path:
+        if not os.path.exists(path):
+            p.error(f"config file not found: {os.path.abspath(path)}")
         load_file(cfg, path)
+        url_from = f"the config file {os.path.abspath(path)}"
+    else:
+        url_from = f"nowhere (no proxy.jsonc in {os.getcwd()})"
+    if os.environ.get("ETP_UPSTREAM_URL"):
+        url_from = "the ETP_UPSTREAM_URL environment variable"
+    if a.upstream_url:
+        url_from = "the --upstream-url flag"
     for name, (attr, conv) in ENV.items():
         if os.environ.get(name):
             setattr(cfg, attr, conv(os.environ[name]))
@@ -134,9 +144,10 @@ def load(argv=None) -> Config:
     if a.stop_after_call:
         cfg.stop_after_call = True
     if not cfg.upstream_url:
-        p.error("upstream URL is required (upstream.baseURL, ETP_UPSTREAM_URL or --upstream-url)")
+        p.error(f"upstream URL is required (upstream.baseURL, ETP_UPSTREAM_URL or --upstream-url); looked in {url_from}")
     cfg.upstream_url = cfg.upstream_url.rstrip("/")
-    if "YOUR-" in cfg.upstream_url.upper():
-        p.error(f"upstream.baseURL is still the example value ({cfg.upstream_url}). "
-                "Put your genAI.mil API address in proxy.jsonc.")
+    if "YOUR-GENAI-MIL-ENDPOINT" in cfg.upstream_url.upper():
+        p.error(f"the upstream URL is still the example value ({cfg.upstream_url}), "
+                f"taken from {url_from}. Put your genAI.mil API address there.")
+    cfg.upstream_url_source = url_from
     return cfg

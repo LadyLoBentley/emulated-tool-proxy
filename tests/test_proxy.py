@@ -235,3 +235,33 @@ class ErrorHandling(unittest.TestCase):
         from etproxy.config import load
         with self.assertRaises(SystemExit):
             load(["--upstream-url", "https://YOUR-GENAI-MIL-ENDPOINT/v1"])
+
+
+class ConfigLoading(unittest.TestCase):
+    def test_real_url_with_bom_and_source(self):
+        import os, tempfile
+        from etproxy.config import load
+        d = tempfile.mkdtemp()
+        path = os.path.join(d, "proxy.jsonc")
+        with open(path, "w", encoding="utf-8-sig") as f:
+            f.write('{ "upstream": { "baseURL": "https://your-team.example.mil/api/v1" } }')
+        old = os.environ.pop("ETP_UPSTREAM_URL", None)
+        try:
+            cfg = load(["-c", path])
+            self.assertEqual(cfg.upstream_url, "https://your-team.example.mil/api/v1")
+            self.assertIn(path, cfg.upstream_url_source)
+        finally:
+            if old is not None:
+                os.environ["ETP_UPSTREAM_URL"] = old
+
+    def test_env_overrides_file_and_is_named(self):
+        import io, os, contextlib
+        from etproxy.config import load
+        os.environ["ETP_UPSTREAM_URL"] = "https://YOUR-GENAI-MIL-ENDPOINT/v1"
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+                load(["--host", "127.0.0.1"])
+        finally:
+            del os.environ["ETP_UPSTREAM_URL"]
+        self.assertIn("ETP_UPSTREAM_URL environment variable", err.getvalue())
