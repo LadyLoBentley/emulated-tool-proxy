@@ -291,3 +291,21 @@ class ConfigLoading(unittest.TestCase):
         finally:
             os.chdir(cwd)
         self.assertIn("proxy.jsonc.txt", err.getvalue())
+
+    def test_proxy_json_accepted(self):
+        import io, os, tempfile, contextlib
+        from etproxy.config import load
+        d = tempfile.mkdtemp(); cwd = os.getcwd()
+        open(os.path.join(d, "proxy.json"), "w").write('{"upstream": {"baseURL": "https://j.example.mil/v1"}}')
+        err = io.StringIO()
+        try:
+            os.chdir(d)
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(load([]).upstream_url, "https://j.example.mil/v1")
+                self.assertEqual(load(["-c", "proxy.jsonc"]).upstream_url, "https://j.example.mil/v1")
+                open("proxy.jsonc", "w").write('{"upstream": {"baseURL": "https://YOUR-GENAI-MIL-ENDPOINT/v1"}}')
+                load(["-c", "proxy.jsonc"])
+        finally:
+            os.chdir(cwd)
+        self.assertIn("proxy.json", err.getvalue())
+        self.assertIn("Keep just one settings file", err.getvalue())

@@ -118,7 +118,16 @@ def load(argv=None) -> Config:
     a = p.parse_args(argv)
 
     cfg = Config()
-    path = a.config or ("proxy.jsonc" if os.path.exists("proxy.jsonc") else None)
+    path = a.config
+    if path is None:
+        path = next((n for n in ("proxy.jsonc", "proxy.json") if os.path.exists(n)), None)
+    elif not os.path.exists(path):
+        # Accept proxy.json for proxy.jsonc and vice versa.
+        root, ext = os.path.splitext(path)
+        alt = root + (".json" if ext == ".jsonc" else ".jsonc" if ext == ".json" else ext)
+        if os.path.exists(alt):
+            print(f"etproxy: {path} not found, using {alt}", file=sys.stderr)
+            path = alt
     url_from = "nowhere"
     if path:
         if not os.path.exists(path):
@@ -128,10 +137,10 @@ def load(argv=None) -> Config:
                     f"(last saved {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(path)))})")
     else:
         url_from = f"nowhere (no proxy.jsonc in {os.getcwd()})"
-    for stray in ("proxy.jsonc.txt", "proxy.json", "proxy.jsonc.jsonc"):
-        if os.path.exists(stray):
-            print(f"etproxy: warning: found {os.path.abspath(stray)}. The proxy reads proxy.jsonc, not this file. "
-                  "If you edited it in Notepad, it may have added an extra extension; rename it to proxy.jsonc.",
+    for stray in ("proxy.jsonc.txt", "proxy.json", "proxy.jsonc", "proxy.json.txt"):
+        if os.path.exists(stray) and (not path or os.path.abspath(stray) != os.path.abspath(path)):
+            print(f"etproxy: warning: found {os.path.abspath(stray)}. The proxy is reading {path or 'no file'} instead. "
+                  "Keep just one settings file (delete or rename the other) so your edits are used.",
                   file=sys.stderr)
     if os.environ.get("ETP_UPSTREAM_URL"):
         url_from = "the ETP_UPSTREAM_URL environment variable"
