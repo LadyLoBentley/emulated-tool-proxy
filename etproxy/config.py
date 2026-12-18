@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import sys
+import time
 import json
 import os
 import re
@@ -112,6 +114,7 @@ def load(argv=None) -> Config:
     p.add_argument("--desc-chars", type=int); p.add_argument("--param-desc-chars", type=int)
     p.add_argument("--stop-after-call", action="store_true")
     p.add_argument("--log-level"); p.add_argument("--log-dir")
+    p.add_argument("--check", action="store_true", help="print the settings in use and exit")
     a = p.parse_args(argv)
 
     cfg = Config()
@@ -121,9 +124,15 @@ def load(argv=None) -> Config:
         if not os.path.exists(path):
             p.error(f"config file not found: {os.path.abspath(path)}")
         load_file(cfg, path)
-        url_from = f"the config file {os.path.abspath(path)}"
+        url_from = (f"the config file {os.path.abspath(path)} "
+                    f"(last saved {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(path)))})")
     else:
         url_from = f"nowhere (no proxy.jsonc in {os.getcwd()})"
+    for stray in ("proxy.jsonc.txt", "proxy.json", "proxy.jsonc.jsonc"):
+        if os.path.exists(stray):
+            print(f"etproxy: warning: found {os.path.abspath(stray)}. The proxy reads proxy.jsonc, not this file. "
+                  "If you edited it in Notepad, it may have added an extra extension; rename it to proxy.jsonc.",
+                  file=sys.stderr)
     if os.environ.get("ETP_UPSTREAM_URL"):
         url_from = "the ETP_UPSTREAM_URL environment variable"
     if a.upstream_url:
@@ -146,8 +155,6 @@ def load(argv=None) -> Config:
     if not cfg.upstream_url:
         p.error(f"upstream URL is required (upstream.baseURL, ETP_UPSTREAM_URL or --upstream-url); looked in {url_from}")
     cfg.upstream_url = cfg.upstream_url.rstrip("/")
-    if "YOUR-GENAI-MIL-ENDPOINT" in cfg.upstream_url.upper():
-        p.error(f"the upstream URL is still the example value ({cfg.upstream_url}), "
-                f"taken from {url_from}. Put your genAI.mil API address there.")
     cfg.upstream_url_source = url_from
+    cfg.check_only = a.check
     return cfg

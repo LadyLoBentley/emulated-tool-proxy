@@ -6,7 +6,19 @@ from .server import make_server
 
 def main(argv=None):
     cfg = load(argv)
+    if cfg.check_only:
+        print(f"genAI.mil address: {cfg.upstream_url}")
+        print(f"  read from:       {cfg.upstream_url_source}")
+        print(f"API key set:       {'yes' if cfg.upstream_api_key else 'no (will forward opencode apiKey)'}")
+        print(f"proxy listens on:  http://{cfg.host}:{cfg.port}/v1")
+        print(f"web proxy:         {cfg.upstream_proxy or 'system/env settings'}")
+        print(f"CA file:           {cfg.ca_file or 'system default'}")
+        return
     logging.basicConfig(level=cfg.log_level.upper(), format="%(asctime)s %(levelname)s %(message)s")
+    if "YOUR-GENAI-MIL-ENDPOINT" in cfg.upstream_url.upper():
+        logging.getLogger("etproxy").warning(
+            "the genAI.mil address looks like the example value (%s, from %s)",
+            cfg.upstream_url, cfg.upstream_url_source)
     srv = make_server(cfg)
     logging.getLogger("etproxy").info(
         "emulated tool proxy on http://%s:%d/v1 -> %s (from %s)", cfg.host, cfg.port, cfg.upstream_url,
