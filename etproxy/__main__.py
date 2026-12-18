@@ -19,6 +19,12 @@ def main(argv=None):
         logging.getLogger("etproxy").warning(
             "the genAI.mil address looks like the example value (%s, from %s)",
             cfg.upstream_url, cfg.upstream_url_source)
+    desc = {"emulate": "EMULATE (tools described in the prompt)",
+            "native": "NATIVE (real tool definitions sent to genAI.mil)",
+            "context": "CONTEXT (proxy sends your files; model writes edit blocks; no tools shown)"}
+    logging.getLogger("etproxy").info("=== TOOL MODE: %s ===", desc.get(cfg.tool_mode, cfg.tool_mode))
+    if cfg.tool_mode == "context":
+        logging.getLogger("etproxy").info("=== project folder: %s ===", cfg.workspace or "(taken from opencode)")
     srv = make_server(cfg)
     logging.getLogger("etproxy").info(
         "emulated tool proxy on http://%s:%d/v1 -> %s (from %s)", cfg.host, cfg.port, cfg.upstream_url,
