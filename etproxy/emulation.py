@@ -126,6 +126,9 @@ Example:
 Rules:
 - You may write a short sentence before tool calls. Put nothing after the last {CLOSE_TAG}.
 - One block per call. Several blocks in one reply run in parallel.
+- You can create, edit and delete files and run commands this way, not just read. To change
+  code, use the edit/write tools with the exact text; inside JSON strings write newlines as \\n
+  and escape double quotes as \\".
 - After calling tools, stop. The results come back to you in <tool_result> blocks.
 - Never write <tool_result> yourself and never invent results.
 - If the task needs information from files or commands, call a tool first. Answer without
@@ -374,14 +377,14 @@ def new_call_id() -> str:
 def _loads_lenient(s: str):
     s = _FENCE_RE.sub("", s.strip()).strip()
     try:
-        return json.loads(s)
+        return json.loads(s, strict=False)
     except json.JSONDecodeError:
         pass
     # Trim to the outermost braces and retry; then try closing unbalanced braces.
     start, end = s.find("{"), s.rfind("}")
     if start != -1 and end > start:
         try:
-            return json.loads(s[start : end + 1])
+            return json.loads(s[start : end + 1], strict=False)
         except json.JSONDecodeError:
             pass
     if start != -1:
@@ -389,7 +392,7 @@ def _loads_lenient(s: str):
         missing = frag.count("{") - frag.count("}")
         if 0 < missing < 6:
             try:
-                return json.loads(frag + "}" * missing)
+                return json.loads(frag + "}" * missing, strict=False)
             except json.JSONDecodeError:
                 pass
     return None

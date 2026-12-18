@@ -69,7 +69,10 @@ class UnitTests(unittest.TestCase):
         self.assertIn("- timeout?: number", p)
         self.assertIn('- mode?: "a"|"b"', p)
         self.assertIn("- edits?: {old?: string}[]", p)
-        self.assertLess(len(p), len(json.dumps(TOOLS)) / 2)
+        # Fixed instructions aside, a realistic tool set shrinks a lot.
+        many = [{"type": "function", "function": dict(t["function"], name=f'{t["function"]["name"]}{i}')}
+                for i in range(6) for t in TOOLS]
+        self.assertLess(len(em.build_tool_prompt(many)), len(json.dumps(many)) / 3)
         self.assertIn("text-based tool protocol", p)
         self.assertIn('{"name": "bash", "arguments": {"command": "ls"', p)
 
@@ -87,6 +90,16 @@ class UnitTests(unittest.TestCase):
         self.assertEqual(calls[0]["function"]["name"], "bash")
         _, calls, _ = em.parse_tool_calls('<tool_call>{"name":"bash","arguments":"{\\"command\\":\\"pwd\\"}"}</tool_call>')
         self.assertEqual(json.loads(calls[0]["function"]["arguments"]), {"command": "pwd"})
+
+    def test_parse_multiline_code_edit(self):
+        # Models often put raw newlines and tabs inside JSON strings when editing code.
+        t = ('Fixing it.\n<tool_call>\n{"name": "edit", "arguments": {"filePath": "src/app.py", '
+             '"oldString": "def f():\n\treturn 1", "newString": "def f():\n\t# say \\"hi\\"\n\treturn 2"}}\n</tool_call>')
+        _, calls, errs = em.parse_tool_calls(t)
+        self.assertEqual(errs, [])
+        args = json.loads(calls[0]["function"]["arguments"])
+        self.assertEqual(args["oldString"], "def f():\n\treturn 1")
+        self.assertEqual(args["newString"], 'def f():\n\t# say "hi"\n\treturn 2')
 
     def test_parse_garbage_returns_text(self):
         t = "hi <tool_call>not json</tool_call>"
