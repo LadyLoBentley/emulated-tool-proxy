@@ -20,13 +20,14 @@
     "clientKey": ""
   },
   "tools": {
-    // "emulate": describe tools in the prompt and read <tool_call> blocks (default).
+    // "context" (default, recommended for genAI.mil): see below.
+    // "emulate": describe tools in the prompt and read <tool_call> blocks.
     // "native": send opencode's real tool definitions (descriptions trimmed). Use this if
     // genAI.mil supports function calling directly.
     // "context": the model never sees tools. The proxy reads your files into the prompt, the
     // model replies with SEARCH/REPLACE edit blocks, and the proxy turns them into opencode
-    // edits. Try this if the model keeps saying code "is not attached".
-    "mode": "emulate",
+    // edits. Works even when the model insists code "is not attached".
+    "mode": "context",
     "maxDescriptionChars": 300,      // trims opencode's long tool descriptions
     "maxParamDescriptionChars": 80,  // 0 drops parameter descriptions
     "allow": [],                     // e.g. ["bash","read","edit","write","glob","grep"]; empty = all

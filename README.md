@@ -250,13 +250,7 @@ In context mode the model never hears about tools at all, so genAI.mil's instruc
    It can also write `DELETE: path` to delete a file, `RUN: command` to run a command, or `NEED: path` to see another file.
 3. The proxy turns that into opencode's normal edit, write and command steps. opencode applies them and asks for your approval as usual. You'll briefly see opencode read each file before it edits it. That's expected, because opencode needs that before making changes.
 
-Start it with:
-
-```
-uv run python -m etproxy -c proxy.jsonc --tool-mode context
-```
-
-or set `"mode": "context"` under `"tools"` in `proxy.jsonc`.
+Context mode is the **default**. When the proxy starts, check that the first lines say `=== TOOL MODE: CONTEXT ...`. If they don't, your `proxy.jsonc` probably has `"mode": "emulate"` under `"tools"`. Change it to `"context"`, or start with `--tool-mode context`.
 
 Tips:
 - **Mention the files** you want worked on (for example "fix the bug in src/app.py"). The model can also ask for files it needs.

@@ -23,6 +23,9 @@ def main(argv=None):
             "native": "NATIVE (real tool definitions sent to genAI.mil)",
             "context": "CONTEXT (proxy sends your files; model writes edit blocks; no tools shown)"}
     logging.getLogger("etproxy").info("=== TOOL MODE: %s ===", desc.get(cfg.tool_mode, cfg.tool_mode))
+    if cfg.tool_mode != "context":
+        logging.getLogger("etproxy").warning(
+            "not in context mode. For genAI.mil use --tool-mode context or \"mode\": \"context\" in proxy.jsonc")
     if cfg.tool_mode == "context":
         logging.getLogger("etproxy").info("=== project folder: %s ===", cfg.workspace or "(taken from opencode)")
     srv = make_server(cfg)
