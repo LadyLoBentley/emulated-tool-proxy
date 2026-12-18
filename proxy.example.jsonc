@@ -37,7 +37,7 @@
   // Coding rules added to every request (next to the tool instructions). Edit freely.
   // You can also keep them in a text file, one rule per line: "rulesFile": "rules.txt"
   "rules": [
-    "Make the smallest change that does the job. Do not rewrite code you were not asked to change.",
+    "Change only what the task requires, but fix it properly; don't reformat, rename or restructure code you weren't asked to touch.",
     "Keep the existing formatting, indentation, quote style, naming and import order. Do not reformat untouched lines.",
     "Do not rename, move or delete files, functions or variables unless asked.",
     "Do not add or remove comments, blank lines or whitespace outside the lines you change.",

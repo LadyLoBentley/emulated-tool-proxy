@@ -234,12 +234,12 @@ If it still refuses:
 
 ## Coding rules
 
-`proxy.jsonc` has a `"rules"` list that goes to the model with every request, alongside the tool instructions. The example starts with rules like "keep the existing formatting" and "make the smallest change". Add, remove or reword them to suit you:
+`proxy.jsonc` has a `"rules"` list that goes to the model with every request, alongside the tool instructions. The example starts with rules like "keep the existing formatting" and "change only what the task requires, but fix it properly". Add, remove or reword them to suit you:
 
 ```jsonc
 "rules": [
   "Keep the existing formatting, indentation and quote style. Do not reformat untouched lines.",
-  "Make the smallest change that does the job."
+  "Change only what the task requires, but fix it properly; don't reformat, rename or restructure code you weren't asked to touch."
 ],
 ```
 
