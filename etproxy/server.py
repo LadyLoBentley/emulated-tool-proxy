@@ -210,8 +210,17 @@ class Handler(BaseHTTPRequestHandler):
         if had_tools:
             before = len(json.dumps(body.get("tools")))
             after = len(new["messages"][0]["content"]) if isinstance(new["messages"][0].get("content"), str) else 0
+            log.info("tool block placed in: %s", cfg.tool_placement)
             log.info("emulating %d tools (native schema %d chars -> prompt section ~%d chars incl. system)",
                      len(body["tools"]), before, after)
+        if cfg.log_prompt:
+            log.info("---- prompt sent to genAI.mil (%d messages) ----", len(new.get("messages", [])))
+            for m in new.get("messages", []):
+                text = em._content_text(m.get("content"))
+                if len(text) > 4000:
+                    text = text[:2000] + f"\n... [{len(text) - 4000} chars cut] ...\n" + text[-2000:]
+                log.info("[%s]\n%s", m.get("role"), text)
+            log.info("---- end of prompt ----")
         _dump(cfg, "client-request", body)
         _dump(cfg, "upstream-request", new)
 
@@ -242,6 +251,9 @@ class Handler(BaseHTTPRequestHandler):
         with upstream_open(self.cfg, "/chat/completions", new, auth) as r:
             resp = json.loads(r.read())
         _dump(self.cfg, "upstream-response", resp)
+        if self.cfg.log_prompt:
+            log.info("---- model reply ----\n%s\n---- end of reply ----",
+                     em._content_text(((resp.get("choices") or [{}])[0].get("message") or {}).get("content")))
         choice = (resp.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         text = em._content_text(msg.get("content"))
@@ -322,6 +334,8 @@ class Handler(BaseHTTPRequestHandler):
         if not sent_role:
             self._sse(_chunk(base, {"role": "assistant", "content": ""}))
         _dump(self.cfg, "upstream-stream-text", "".join(full))
+        if self.cfg.log_prompt:
+            log.info("---- model reply ----\n%s\n---- end of reply ----", "".join(full))
 
         calls = []
         if in_tool:

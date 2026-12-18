@@ -98,23 +98,54 @@ def build_tool_prompt(tools: list, tool_choice=None, desc_chars: int = 300, para
     elif tool_choice == "required":
         forced = "\nYou MUST call at least one tool in this reply.\n"
 
+    example_tool = _first_tool_example(tools)
     return f"""# Tools
-You can call the tools below. Parameters marked ? are optional.
+You are running inside a coding agent on the user's computer. Through the tools below you DO have
+real access to the user's files, repository and shell. Never say you cannot access files or the
+repo, and never ask the user to paste file contents: call a tool to look instead.
+
+Parameters marked ? are optional.
 
 {blocks}
 
 # How to call a tool
-To call a tool, write exactly this, with valid JSON on one or more lines:
+To call a tool, reply with a block exactly like this (valid JSON inside):
 {OPEN_TAG}
 {{"name": "tool_name", "arguments": {{"param": "value"}}}}
 {CLOSE_TAG}
+
+Example:
+{OPEN_TAG}
+{example_tool}
+{CLOSE_TAG}
+
 Rules:
-- You may write a short explanation before tool calls. Put nothing after the last {CLOSE_TAG}.
-- Use one block per call. Several blocks in one reply run in parallel.
-- After calling tools, stop and wait. Results come back in <tool_result> blocks.
-- Never write <tool_result> yourself. Never invent results.
-- If no tool is needed, answer normally without any {OPEN_TAG} block.
+- You may write a short sentence before tool calls. Put nothing after the last {CLOSE_TAG}.
+- One block per call. Several blocks in one reply run in parallel.
+- After calling tools, stop. The results come back to you in <tool_result> blocks.
+- Never write <tool_result> yourself and never invent results.
+- If the task needs information from files or commands, call a tool first. Answer without
+  a {OPEN_TAG} block only when no tool is needed.
 {forced}"""
+
+
+REMINDER = (
+    "\n\n(Reminder: you have working tools for files, the repo and the shell. "
+    f"To use one, reply with {OPEN_TAG}{{\"name\": ..., \"arguments\": {{...}}}}{CLOSE_TAG}. "
+    "Do not say you lack access.)"
+)
+
+
+def _first_tool_example(tools: list) -> str:
+    names = [(t.get("function") or t).get("name") for t in tools]
+    for name, args in (("read", {"filePath": "README.md"}), ("list", {"path": "."}),
+                       ("bash", {"command": "ls", "description": "List files"}), ("glob", {"pattern": "**/*"})):
+        if name in names:
+            return json.dumps({"name": name, "arguments": args})
+    fn = tools[0].get("function") or tools[0]
+    props = (fn.get("parameters") or {}).get("properties") or {}
+    req = (fn.get("parameters") or {}).get("required") or list(props)[:1]
+    return json.dumps({"name": fn.get("name"), "arguments": {k: "..." for k in req}})
 
 
 # --------------------------------------------------------------------------
@@ -141,6 +172,24 @@ def _as_parts(content) -> list:
     if isinstance(content, list):
         return list(content)
     return [{"type": "text", "text": _content_text(content)}]
+
+
+def _append_text(msg: dict, text: str) -> dict:
+    msg = dict(msg)
+    if isinstance(msg.get("content"), str) or msg.get("content") is None:
+        msg["content"] = (msg.get("content") or "") + text
+    else:
+        msg["content"] = _as_parts(msg["content"]) + [{"type": "text", "text": text}]
+    return msg
+
+
+def _prepend_text(msg: dict, text: str) -> dict:
+    msg = dict(msg)
+    if isinstance(msg.get("content"), str) or msg.get("content") is None:
+        msg["content"] = text + (msg.get("content") or "")
+    else:
+        msg["content"] = [{"type": "text", "text": text}] + _as_parts(msg["content"])
+    return msg
 
 
 def format_tool_call(tc: dict) -> str:
@@ -210,16 +259,23 @@ def rewrite_request(body: dict, cfg) -> dict:
     prompt = build_tool_prompt(tools, body.get("tool_choice"), cfg.desc_chars, cfg.param_desc_chars)
     msgs = rewrite_messages(body.get("messages", []))
 
-    # Append the tool prompt to the first system message, or add one.
-    if msgs and msgs[0].get("role") == "system":
-        first = dict(msgs[0])
-        if isinstance(first.get("content"), str):
-            first["content"] = first["content"] + "\n\n" + prompt
+    placement = getattr(cfg, "tool_placement", "system")
+    if placement in ("system", "both"):
+        # Append the tool prompt to the first system message, or add one.
+        if msgs and msgs[0].get("role") == "system":
+            msgs[0] = _append_text(msgs[0], "\n\n" + prompt)
         else:
-            first["content"] = _as_parts(first.get("content")) + [{"type": "text", "text": prompt}]
-        msgs[0] = first
-    else:
-        msgs.insert(0, {"role": "system", "content": prompt})
+            msgs.insert(0, {"role": "system", "content": prompt})
+    else:  # "user": for backends that drop or override system messages
+        i = next((k for k, m in enumerate(msgs) if m.get("role") == "user"), None)
+        if i is None:
+            msgs.append({"role": "user", "content": prompt})
+        else:
+            msgs[i] = _prepend_text(msgs[i], prompt + "\n\n---\n\n")
+    if placement in ("both", "user") and getattr(cfg, "tool_reminder", True):
+        last = next((k for k in range(len(msgs) - 1, -1, -1) if msgs[k].get("role") == "user"), None)
+        if last is not None:
+            msgs[last] = _append_text(msgs[last], REMINDER)
 
     new["messages"] = msgs
     if cfg.stop_after_call:

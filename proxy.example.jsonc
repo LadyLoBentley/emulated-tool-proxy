@@ -23,7 +23,11 @@
     "maxDescriptionChars": 300,      // trims opencode's long tool descriptions
     "maxParamDescriptionChars": 80,  // 0 drops parameter descriptions
     "allow": [],                     // e.g. ["bash","read","edit","write","glob","grep"]; empty = all
-    "stopAfterCall": false           // true adds "<tool_result" as a stop sequence
+    "stopAfterCall": false,          // true adds "<tool_result" as a stop sequence
+    // Where the tool instructions go: "both" (system message + short reminder in your
+    // latest message), "system", or "user" (if genAI.mil ignores system messages).
+    "placement": "both"
   },
-  "log": { "level": "info", "dir": "" }  // dir: dump every request/reply for debugging
+  // dir: save every request/reply to files. prompt: print what is sent to genAI.mil and its reply.
+  "log": { "level": "info", "dir": "", "prompt": false }
 }
