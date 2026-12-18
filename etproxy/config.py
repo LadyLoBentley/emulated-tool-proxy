@@ -28,6 +28,7 @@ class Config:
     param_desc_chars: int = 80      # max chars of each parameter description (0 = drop)
     tools_allow: list = field(default_factory=list)  # empty = expose all tools
     stop_after_call: bool = False
+    tool_mode: str = "emulate"      # emulate | native (send real tool definitions, only trimmed)
     tool_placement: str = "both"    # system | user | both (system + short reminder in the last user message)
     tool_reminder: bool = True
     tool_primer: bool = True        # add a short made-up example exchange of the protocol
@@ -87,7 +88,7 @@ def load_file(cfg: Config, path: str) -> None:
         "client_cert": up.get("clientCert"), "client_key": up.get("clientKey"),
         "desc_chars": tools.get("maxDescriptionChars"), "param_desc_chars": tools.get("maxParamDescriptionChars"),
         "tools_allow": tools.get("allow"), "stop_after_call": tools.get("stopAfterCall"),
-        "tool_placement": tools.get("placement"), "tool_primer": tools.get("primer"),
+        "tool_placement": tools.get("placement"), "tool_mode": tools.get("mode"), "tool_primer": tools.get("primer"),
         "retry_refusals": tools.get("retryOnRefusal"), "log_prompt": log.get("prompt"),
         "log_level": log.get("level"), "log_dir": log.get("dir"),
     }
@@ -106,7 +107,7 @@ ENV = {
     "ETP_DESC_CHARS": ("desc_chars", int), "ETP_PARAM_DESC_CHARS": ("param_desc_chars", int),
     "ETP_TOOLS_ALLOW": ("tools_allow", lambda s: [x.strip() for x in s.split(",") if x.strip()]),
     "ETP_STOP_AFTER_CALL": ("stop_after_call", _bool),
-    "ETP_TOOL_PLACEMENT": ("tool_placement", str), "ETP_TOOL_PRIMER": ("tool_primer", _bool),
+    "ETP_TOOL_PLACEMENT": ("tool_placement", str), "ETP_TOOL_MODE": ("tool_mode", str), "ETP_TOOL_PRIMER": ("tool_primer", _bool),
     "ETP_RETRY_ON_REFUSAL": ("retry_refusals", int), "ETP_LOG_PROMPT": ("log_prompt", _bool),
     "ETP_LOG_LEVEL": ("log_level", str), "ETP_LOG_DIR": ("log_dir", str),
 }
@@ -124,6 +125,7 @@ def load(argv=None) -> Config:
     p.add_argument("--stop-after-call", action="store_true")
     p.add_argument("--log-level"); p.add_argument("--log-dir")
     p.add_argument("--tool-placement", choices=["system", "user", "both"])
+    p.add_argument("--tool-mode", choices=["emulate", "native"])
     p.add_argument("--log-prompt", action="store_true", help="print each prompt sent to genAI.mil")
     p.add_argument("--check", action="store_true", help="print the settings in use and exit")
     a = p.parse_args(argv)
@@ -170,6 +172,8 @@ def load(argv=None) -> Config:
         cfg.upstream_headers[k.strip()] = v.strip()
     if a.no_upstream_stream:
         cfg.upstream_stream = False
+    if a.tool_mode:
+        cfg.tool_mode = a.tool_mode
     if a.tool_placement:
         cfg.tool_placement = a.tool_placement
     if a.log_prompt:

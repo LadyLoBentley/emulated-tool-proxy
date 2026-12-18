@@ -228,6 +228,7 @@ If it still refuses:
 2. **Watch what's sent.** Start the proxy with `--log-prompt`, ask again, and look at the lines between `---- model reply ----` and `---- end of reply ----`. If you see `<tool_call>`, it worked.
 3. **Try `"placement": "user"`** under `"tools"` in `proxy.jsonc`, then restart the proxy.
 4. **Use a Pro model** if you're on Flash or Lite.
+5. **Try native mode.** If genAI.mil supports tool calling directly (another proxy that works with it suggests it might), set `"mode": "native"` under `"tools"`. opencode's real tool definitions are then sent with trimmed descriptions, so it still saves tokens. The proxy window shows `native tools: ... chars`.
 
 ---
 

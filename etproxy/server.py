@@ -205,8 +205,11 @@ class Handler(BaseHTTPRequestHandler):
         self._sse_started = False
         if cfg.tools_allow and body.get("tools"):
             body["tools"] = [t for t in body["tools"] if (t.get("function") or t).get("name") in cfg.tools_allow]
-        had_tools = bool(body.get("tools"))
+        had_tools = bool(body.get("tools")) and cfg.tool_mode != "native"
         new = em.rewrite_request(body, cfg)
+        if cfg.tool_mode == "native" and body.get("tools"):
+            log.info("native tools: %d tools, schema %d -> %d chars", len(body["tools"]),
+                     len(json.dumps(body["tools"])), len(json.dumps(new.get("tools"))))
         if had_tools:
             before = len(json.dumps(body.get("tools")))
             after = len(new["messages"][0]["content"]) if isinstance(new["messages"][0].get("content"), str) else 0

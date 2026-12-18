@@ -20,6 +20,10 @@
     "clientKey": ""
   },
   "tools": {
+    // "emulate": describe tools in the prompt and read <tool_call> blocks (default).
+    // "native": send opencode's real tool definitions (descriptions trimmed). Use this if
+    // genAI.mil supports function calling directly.
+    "mode": "emulate",
     "maxDescriptionChars": 300,      // trims opencode's long tool descriptions
     "maxParamDescriptionChars": 80,  // 0 drops parameter descriptions
     "allow": [],                     // e.g. ["bash","read","edit","write","glob","grep"]; empty = all

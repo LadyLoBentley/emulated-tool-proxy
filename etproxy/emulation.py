@@ -278,9 +278,44 @@ def merge_consecutive(messages: list) -> list:
     return merged
 
 
+def _trim_schema(schema, param_desc_chars: int):
+    if not isinstance(schema, dict):
+        return schema
+    out = {}
+    for k, v in schema.items():
+        if k == "description" and isinstance(v, str):
+            v = _short(v, param_desc_chars)
+            if not v:
+                continue
+        elif k in ("$schema", "additionalProperties", "examples", "title"):
+            continue
+        elif k == "properties" and isinstance(v, dict):
+            v = {pk: _trim_schema(pv, param_desc_chars) for pk, pv in v.items()}
+        elif isinstance(v, dict):
+            v = _trim_schema(v, param_desc_chars)
+        elif isinstance(v, list):
+            v = [_trim_schema(x, param_desc_chars) for x in v]
+        out[k] = v
+    return out
+
+
+def trim_native_tools(tools: list, cfg) -> list:
+    """Native mode: keep real tool definitions but shorten their descriptions to save tokens."""
+    out = []
+    for t in tools:
+        fn = dict(t.get("function") or {})
+        fn["description"] = _short(fn.get("description", ""), cfg.desc_chars)
+        if fn.get("parameters"):
+            fn["parameters"] = _trim_schema(fn["parameters"], cfg.param_desc_chars)
+        out.append({"type": "function", "function": fn})
+    return out
+
+
 def rewrite_request(body: dict, cfg) -> dict:
     """Return a new request body with tools emulated. No-op if there are no tools."""
     tools = body.get("tools") or []
+    if tools and getattr(cfg, "tool_mode", "emulate") == "native":
+        return dict(body, tools=trim_native_tools(tools, cfg))
     if not tools:
         new = {k: v for k, v in body.items() if k not in NATIVE_TOOL_KEYS}
         if any(m.get("role") == "tool" or m.get("tool_calls") for m in body.get("messages", [])):

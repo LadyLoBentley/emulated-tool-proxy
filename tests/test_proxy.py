@@ -125,6 +125,15 @@ class UnitTests(unittest.TestCase):
         system = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="system", tool_primer=False))
         self.assertEqual(system["messages"][1]["content"], "fix the bug")
 
+    def test_native_mode_keeps_tools_trimmed(self):
+        body = {"messages": [{"role": "user", "content": "hi"}], "tools": TOOLS, "tool_choice": "auto"}
+        new = em.rewrite_request(body, Config(tool_mode="native"))
+        self.assertEqual(new["tool_choice"], "auto")
+        self.assertEqual(new["messages"], body["messages"])
+        self.assertEqual([t["function"]["name"] for t in new["tools"]], ["bash", "edit"])
+        self.assertLess(len(json.dumps(new["tools"])), len(json.dumps(TOOLS)) / 2)
+        self.assertEqual(new["tools"][0]["function"]["parameters"]["required"], ["command"])
+
     def test_partial_suffix(self):
         self.assertEqual(em.partial_tag_suffix("hello <tool_"), 6)
         self.assertEqual(em.partial_tag_suffix("hello"), 0)
