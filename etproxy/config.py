@@ -1,0 +1,138 @@
+"""Configuration: defaults < proxy.jsonc < environment variables < CLI flags."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+from dataclasses import dataclass, field
+
+
+@dataclass
+class Config:
+    host: str = "127.0.0.1"
+    port: int = 4141
+    upstream_url: str = ""          # e.g. https://example/api/v1 (the part before /chat/completions)
+    upstream_api_key: str = ""      # empty = forward the client's Authorization header
+    upstream_headers: dict = field(default_factory=dict)
+    upstream_stream: bool = True    # stream from upstream when the client streams
+    timeout: float = 600.0
+    ca_file: str = ""               # extra CA bundle (PEM), e.g. DoD root CAs
+    client_cert: str = ""           # client certificate (PEM) for mutual TLS
+    client_key: str = ""            # its private key (PEM); empty if inside client_cert
+    desc_chars: int = 300           # max chars of each tool description in the prompt
+    param_desc_chars: int = 80      # max chars of each parameter description (0 = drop)
+    tools_allow: list = field(default_factory=list)  # empty = expose all tools
+    stop_after_call: bool = False   # add "<tool_result" as a stop sequence
+    log_level: str = "info"
+    log_dir: str = ""               # if set, dump original/rewritten requests and raw replies here
+
+
+def _strip_jsonc(text: str) -> str:
+    # Remove // and /* */ comments outside strings, then trailing commas.
+    out, i, n, in_str = [], 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(text[i + 1]); i += 2; continue
+            if c == '"':
+                in_str = False
+            i += 1
+        elif c == '"':
+            in_str = True; out.append(c); i += 1
+        elif text.startswith("//", i):
+            while i < n and text[i] != "\n":
+                i += 1
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = n if end == -1 else end + 2
+        else:
+            out.append(c); i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def _env_expand(v):
+    # Allow "{env:NAME}" like opencode does.
+    if isinstance(v, str):
+        return re.sub(r"\{env:([A-Za-z_][A-Za-z0-9_]*)\}", lambda m: os.environ.get(m.group(1), ""), v)
+    return v
+
+
+def _bool(v) -> bool:
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "yes", "on")
+
+
+def load_file(cfg: Config, path: str) -> None:
+    with open(path, encoding="utf-8") as f:
+        data = json.loads(_strip_jsonc(f.read()))
+    listen, up, tools, log = (data.get(k) or {} for k in ("listen", "upstream", "tools", "log"))
+    mapping = {
+        "host": listen.get("host"), "port": listen.get("port"),
+        "upstream_url": up.get("baseURL"), "upstream_api_key": up.get("apiKey"),
+        "upstream_headers": up.get("headers"), "upstream_stream": up.get("stream"),
+        "timeout": up.get("timeout"), "ca_file": up.get("caFile"),
+        "client_cert": up.get("clientCert"), "client_key": up.get("clientKey"),
+        "desc_chars": tools.get("maxDescriptionChars"), "param_desc_chars": tools.get("maxParamDescriptionChars"),
+        "tools_allow": tools.get("allow"), "stop_after_call": tools.get("stopAfterCall"),
+        "log_level": log.get("level"), "log_dir": log.get("dir"),
+    }
+    for k, v in mapping.items():
+        if v is not None:
+            if isinstance(v, dict):
+                v = {hk: _env_expand(hv) for hk, hv in v.items()}
+            setattr(cfg, k, _env_expand(v))
+
+
+ENV = {
+    "ETP_HOST": ("host", str), "ETP_PORT": ("port", int),
+    "ETP_UPSTREAM_URL": ("upstream_url", str), "ETP_UPSTREAM_API_KEY": ("upstream_api_key", str),
+    "ETP_UPSTREAM_STREAM": ("upstream_stream", _bool), "ETP_TIMEOUT": ("timeout", float),
+    "ETP_CA_FILE": ("ca_file", str), "ETP_CLIENT_CERT": ("client_cert", str), "ETP_CLIENT_KEY": ("client_key", str),
+    "ETP_DESC_CHARS": ("desc_chars", int), "ETP_PARAM_DESC_CHARS": ("param_desc_chars", int),
+    "ETP_TOOLS_ALLOW": ("tools_allow", lambda s: [x.strip() for x in s.split(",") if x.strip()]),
+    "ETP_STOP_AFTER_CALL": ("stop_after_call", _bool),
+    "ETP_LOG_LEVEL": ("log_level", str), "ETP_LOG_DIR": ("log_dir", str),
+}
+
+
+def load(argv=None) -> Config:
+    p = argparse.ArgumentParser(prog="etproxy", description="Emulated tool calling proxy for opencode")
+    p.add_argument("--config", "-c", help="path to proxy.jsonc (default: ./proxy.jsonc if present)")
+    p.add_argument("--host"); p.add_argument("--port", type=int)
+    p.add_argument("--upstream-url"); p.add_argument("--upstream-api-key")
+    p.add_argument("--header", action="append", default=[], help="extra upstream header 'Name: value' (repeatable)")
+    p.add_argument("--no-upstream-stream", action="store_true")
+    p.add_argument("--ca-file"); p.add_argument("--client-cert"); p.add_argument("--client-key")
+    p.add_argument("--desc-chars", type=int); p.add_argument("--param-desc-chars", type=int)
+    p.add_argument("--stop-after-call", action="store_true")
+    p.add_argument("--log-level"); p.add_argument("--log-dir")
+    a = p.parse_args(argv)
+
+    cfg = Config()
+    path = a.config or ("proxy.jsonc" if os.path.exists("proxy.jsonc") else None)
+    if path:
+        load_file(cfg, path)
+    for name, (attr, conv) in ENV.items():
+        if os.environ.get(name):
+            setattr(cfg, attr, conv(os.environ[name]))
+    for attr in ("host", "port", "upstream_url", "upstream_api_key", "desc_chars", "param_desc_chars", "log_level", "log_dir",
+                 "ca_file", "client_cert", "client_key"):
+        v = getattr(a, attr)
+        if v is not None:
+            setattr(cfg, attr, v)
+    for h in a.header:
+        k, _, v = h.partition(":")
+        cfg.upstream_headers[k.strip()] = v.strip()
+    if a.no_upstream_stream:
+        cfg.upstream_stream = False
+    if a.stop_after_call:
+        cfg.stop_after_call = True
+    if not cfg.upstream_url:
+        p.error("upstream URL is required (upstream.baseURL, ETP_UPSTREAM_URL or --upstream-url)")
+    cfg.upstream_url = cfg.upstream_url.rstrip("/")
+    return cfg
