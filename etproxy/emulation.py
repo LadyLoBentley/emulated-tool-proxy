@@ -99,10 +99,14 @@ def build_tool_prompt(tools: list, tool_choice=None, desc_chars: int = 300, para
         forced = "\nYou MUST call at least one tool in this reply.\n"
 
     example_tool = _first_tool_example(tools)
-    return f"""# Tools
-You are running inside a coding agent on the user's computer. Through the tools below you DO have
-real access to the user's files, repository and shell. Never say you cannot access files or the
-repo, and never ask the user to paste file contents: call a tool to look instead.
+    return f"""# Tool protocol
+This conversation uses a text-based tool protocol. You do not need any attachment, upload,
+plugin or connection of your own. You only WRITE a short request in the format below. The
+user's local software (opencode) reads it, runs it on the user's machine, and sends you the
+result in the next message. So the user's files, git repository and shell are all reachable
+this way, even if this platform says nothing is attached.
+When you need to see code, files or git state, write a tool request instead of saying it is
+not available, and instead of asking the user to paste or attach anything.
 
 Parameters marked ? are optional.
 
@@ -130,10 +134,38 @@ Rules:
 
 
 REMINDER = (
-    "\n\n(Reminder: you have working tools for files, the repo and the shell. "
-    f"To use one, reply with {OPEN_TAG}{{\"name\": ..., \"arguments\": {{...}}}}{CLOSE_TAG}. "
-    "Do not say you lack access.)"
+    "\n\n(Tool protocol reminder: nothing needs to be attached. To look at files, code or git, "
+    f"write {OPEN_TAG}{{\"name\": ..., \"arguments\": {{...}}}}{CLOSE_TAG} and my local client "
+    "will run it and send you the result.)"
 )
+
+RETRY_NUDGE = (
+    "Nothing needs to be attached or uploaded. My local client (opencode) runs tool requests for you "
+    f"on my machine. Please answer again, and start by writing a {OPEN_TAG} block to get what you need."
+)
+
+_REFUSAL_RE = re.compile(
+    r"(not (been )?(attached|uploaded|connected|provided|shared)|(don'?t|do not|can'?t|cannot|unable to|no) "
+    r"(have )?(direct )?(access|ability to access|way to access)|(isn'?t|is not|aren'?t|are not) (attached|available|accessible)|"
+    r"please (paste|attach|upload|share))",
+    re.I,
+)
+
+
+def looks_like_refusal(text: str) -> bool:
+    return OPEN_TAG not in text and bool(_REFUSAL_RE.search(text or ""))
+
+
+def primer_messages(tools: list) -> list:
+    """A short made-up exchange showing the protocol working, placed before the real conversation."""
+    call = _first_tool_example(tools)
+    name = json.loads(call)["name"]
+    return [
+        {"role": "user", "content": "(Protocol example, not part of the task.) Check the project files."},
+        {"role": "assistant", "content": f"{OPEN_TAG}\n{call}\n{CLOSE_TAG}"},
+        {"role": "user", "content": f'<tool_result name="{name}">\n(example output)\n</tool_result>'},
+        {"role": "assistant", "content": "Got the result from the tool. (End of example.)"},
+    ]
 
 
 def _first_tool_example(tools: list) -> str:
@@ -259,6 +291,9 @@ def rewrite_request(body: dict, cfg) -> dict:
     prompt = build_tool_prompt(tools, body.get("tool_choice"), cfg.desc_chars, cfg.param_desc_chars)
     msgs = rewrite_messages(body.get("messages", []))
 
+    if getattr(cfg, "tool_primer", False):
+        at = 1 if msgs and msgs[0].get("role") == "system" else 0
+        msgs[at:at] = primer_messages(tools)
     placement = getattr(cfg, "tool_placement", "system")
     if placement in ("system", "both"):
         # Append the tool prompt to the first system message, or add one.

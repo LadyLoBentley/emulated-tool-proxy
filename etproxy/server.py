@@ -227,7 +227,10 @@ class Handler(BaseHTTPRequestHandler):
         client_stream = bool(body.get("stream"))
         auth = self.headers.get("Authorization")
         try:
-            if client_stream and cfg.upstream_stream:
+            if had_tools and cfg.retry_refusals > 0:
+                # Need the whole reply to spot a refusal before opencode sees it.
+                self._non_stream(new, auth, had_tools, client_stream)
+            elif client_stream and cfg.upstream_stream:
                 self._stream(new, auth, had_tools)
             else:
                 self._non_stream(new, auth, had_tools, client_stream)
@@ -248,12 +251,23 @@ class Handler(BaseHTTPRequestHandler):
     def _non_stream(self, new: dict, auth, had_tools: bool, client_stream: bool):
         new = dict(new, stream=False)
         new.pop("stream_options", None)
-        with upstream_open(self.cfg, "/chat/completions", new, auth) as r:
-            resp = json.loads(r.read())
-        _dump(self.cfg, "upstream-response", resp)
-        if self.cfg.log_prompt:
-            log.info("---- model reply ----\n%s\n---- end of reply ----",
-                     em._content_text(((resp.get("choices") or [{}])[0].get("message") or {}).get("content")))
+        tries = self.cfg.retry_refusals if had_tools else 0
+        for attempt in range(tries + 1):
+            with upstream_open(self.cfg, "/chat/completions", new, auth) as r:
+                resp = json.loads(r.read())
+            _dump(self.cfg, "upstream-response", resp)
+            reply = em._content_text(((resp.get("choices") or [{}])[0].get("message") or {}).get("content"))
+            if self.cfg.log_prompt:
+                log.info("---- model reply ----\n%s\n---- end of reply ----", reply)
+            if attempt < tries and em.looks_like_refusal(reply):
+                log.warning("model said it has no access instead of calling a tool; asking again (%d/%d)",
+                            attempt + 1, tries)
+                new = dict(new, messages=new["messages"] + [
+                    {"role": "assistant", "content": reply},
+                    {"role": "user", "content": em.RETRY_NUDGE},
+                ])
+                continue
+            break
         choice = (resp.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         text = em._content_text(msg.get("content"))

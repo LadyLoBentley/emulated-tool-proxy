@@ -30,6 +30,8 @@ class Config:
     stop_after_call: bool = False
     tool_placement: str = "both"    # system | user | both (system + short reminder in the last user message)
     tool_reminder: bool = True
+    tool_primer: bool = True        # add a short made-up example exchange of the protocol
+    retry_refusals: int = 1         # re-ask this many times when the model refuses instead of calling a tool
     log_prompt: bool = False        # print the outgoing messages to the console   # add "<tool_result" as a stop sequence
     log_level: str = "info"
     log_dir: str = ""               # if set, dump original/rewritten requests and raw replies here
@@ -85,7 +87,8 @@ def load_file(cfg: Config, path: str) -> None:
         "client_cert": up.get("clientCert"), "client_key": up.get("clientKey"),
         "desc_chars": tools.get("maxDescriptionChars"), "param_desc_chars": tools.get("maxParamDescriptionChars"),
         "tools_allow": tools.get("allow"), "stop_after_call": tools.get("stopAfterCall"),
-        "tool_placement": tools.get("placement"), "log_prompt": log.get("prompt"),
+        "tool_placement": tools.get("placement"), "tool_primer": tools.get("primer"),
+        "retry_refusals": tools.get("retryOnRefusal"), "log_prompt": log.get("prompt"),
         "log_level": log.get("level"), "log_dir": log.get("dir"),
     }
     for k, v in mapping.items():
@@ -103,7 +106,8 @@ ENV = {
     "ETP_DESC_CHARS": ("desc_chars", int), "ETP_PARAM_DESC_CHARS": ("param_desc_chars", int),
     "ETP_TOOLS_ALLOW": ("tools_allow", lambda s: [x.strip() for x in s.split(",") if x.strip()]),
     "ETP_STOP_AFTER_CALL": ("stop_after_call", _bool),
-    "ETP_TOOL_PLACEMENT": ("tool_placement", str), "ETP_LOG_PROMPT": ("log_prompt", _bool),
+    "ETP_TOOL_PLACEMENT": ("tool_placement", str), "ETP_TOOL_PRIMER": ("tool_primer", _bool),
+    "ETP_RETRY_ON_REFUSAL": ("retry_refusals", int), "ETP_LOG_PROMPT": ("log_prompt", _bool),
     "ETP_LOG_LEVEL": ("log_level", str), "ETP_LOG_DIR": ("log_dir", str),
 }
 

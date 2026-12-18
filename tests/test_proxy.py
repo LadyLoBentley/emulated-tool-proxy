@@ -27,6 +27,7 @@ TOOLS = [
 
 class FakeUpstream(BaseHTTPRequestHandler):
     reply_text = ""
+    reply_queue = []
     last_body = None
 
     def log_message(self, *a):
@@ -35,7 +36,7 @@ class FakeUpstream(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).last_body = body
-        text = type(self).reply_text
+        text = type(self).reply_queue.pop(0) if type(self).reply_queue else type(self).reply_text
         if body.get("stream"):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -69,7 +70,7 @@ class UnitTests(unittest.TestCase):
         self.assertIn('- mode?: "a"|"b"', p)
         self.assertIn("- edits?: {old?: string}[]", p)
         self.assertLess(len(p), len(json.dumps(TOOLS)) / 2)
-        self.assertIn("DO have", p)
+        self.assertIn("text-based tool protocol", p)
         self.assertIn('{"name": "bash", "arguments": {"command": "ls"', p)
 
     def test_parse_basic_and_parallel(self):
@@ -102,26 +103,26 @@ class UnitTests(unittest.TestCase):
             {"role": "tool", "tool_call_id": "c1", "content": "a.txt"},
             {"role": "tool", "tool_call_id": "c2", "content": "/home"},
         ]
-        new = em.rewrite_request({"model": "m", "messages": msgs, "tools": TOOLS, "tool_choice": "auto"}, Config())
+        new = em.rewrite_request({"model": "m", "messages": msgs, "tools": TOOLS, "tool_choice": "auto"}, Config(tool_primer=False))
         self.assertNotIn("tools", new)
         self.assertNotIn("tool_choice", new)
         roles = [m["role"] for m in new["messages"]]
         self.assertEqual(roles, ["system", "user", "assistant", "user"])
-        self.assertTrue(new["messages"][0]["content"].startswith("sys\n\n# Tools"))
+        self.assertTrue(new["messages"][0]["content"].startswith("sys\n\n# Tool protocol"))
         self.assertIn('<tool_result name="bash" id="c1">\na.txt', new["messages"][3]["content"])
         self.assertIn('"command": "pwd"', new["messages"][2]["content"])
 
     def test_placement(self):
         msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "fix the bug"}]
-        both = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config())
-        self.assertIn("# Tools", both["messages"][0]["content"])
+        both = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_primer=False))
+        self.assertIn("# Tool protocol", both["messages"][0]["content"])
         self.assertTrue(both["messages"][1]["content"].startswith("fix the bug"))
-        self.assertIn("Reminder: you have working tools", both["messages"][1]["content"])
-        user = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="user"))
+        self.assertIn("Tool protocol reminder", both["messages"][1]["content"])
+        user = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="user", tool_primer=False))
         self.assertEqual(user["messages"][0]["content"], "sys")
-        self.assertTrue(user["messages"][1]["content"].startswith("# Tools"))
+        self.assertTrue(user["messages"][1]["content"].startswith("# Tool protocol"))
         self.assertIn("fix the bug", user["messages"][1]["content"])
-        system = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="system"))
+        system = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(tool_placement="system", tool_primer=False))
         self.assertEqual(system["messages"][1]["content"], "fix the bug")
 
     def test_partial_suffix(self):
@@ -137,16 +138,19 @@ class EndToEnd(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.up = start(ThreadingHTTPServer(("127.0.0.1", 0), FakeUpstream))
-        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{cls.up.server_address[1]}/v1")
+        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{cls.up.server_address[1]}/v1", retry_refusals=0)
         cls.px = start(make_server(cfg))
+        rcfg = Config(port=0, upstream_url=cfg.upstream_url)
+        cls.px_retry = start(make_server(rcfg))
+        cls.url_retry = f"http://127.0.0.1:{cls.px_retry.server_address[1]}/v1/chat/completions"
         cls.url = f"http://127.0.0.1:{cls.px.server_address[1]}/v1/chat/completions"
 
     @classmethod
     def tearDownClass(cls):
-        cls.px.shutdown(); cls.up.shutdown()
+        cls.px.shutdown(); cls.px_retry.shutdown(); cls.up.shutdown()
 
-    def post(self, body):
-        req = urllib.request.Request(self.url, data=json.dumps(body).encode(),
+    def post(self, body, url=None):
+        req = urllib.request.Request(url or self.url, data=json.dumps(body).encode(),
                                      headers={"Content-Type": "application/json", "Authorization": "Bearer k"})
         with urllib.request.urlopen(req) as r:
             return r.read().decode()
@@ -190,6 +194,24 @@ class EndToEnd(unittest.TestCase):
         text = "".join(c["choices"][0]["delta"].get("content") or "" for c in chunks)
         self.assertEqual(text, FakeUpstream.reply_text)
         self.assertEqual(chunks[-1]["choices"][0]["finish_reason"], "stop")
+
+    def test_refusal_is_retried(self):
+        FakeUpstream.reply_queue = [
+            "I'm sorry, but the code and git repository are not attached to this conversation.",
+            '<tool_call>{"name":"bash","arguments":{"command":"git status"}}</tool_call>',
+        ]
+        chunks = self.sse(self.post(self.body(True), self.url_retry))
+        tcs = [tc for c in chunks for tc in c["choices"][0]["delta"].get("tool_calls", [])]
+        self.assertEqual(tcs[0]["function"]["name"], "bash")
+        last = FakeUpstream.last_body["messages"]
+        self.assertIn("not attached", last[-2]["content"])
+        self.assertIn("Nothing needs to be attached", last[-1]["content"])
+
+    def test_refusal_detection(self):
+        self.assertTrue(em.looks_like_refusal("I don't have access to your files."))
+        self.assertTrue(em.looks_like_refusal("Code and git is not attached."))
+        self.assertFalse(em.looks_like_refusal("Here is the fix for the bug."))
+        self.assertFalse(em.looks_like_refusal('not attached <tool_call>{"name":"x"}</tool_call>'))
 
     def test_no_tools_passthrough(self):
         FakeUpstream.reply_text = "hello <tool_call>{\"name\":\"x\"}</tool_call>"

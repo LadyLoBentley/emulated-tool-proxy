@@ -26,7 +26,9 @@
     "stopAfterCall": false,          // true adds "<tool_result" as a stop sequence
     // Where the tool instructions go: "both" (system message + short reminder in your
     // latest message), "system", or "user" (if genAI.mil ignores system messages).
-    "placement": "both"
+    "placement": "both",
+    "primer": true,          // add a tiny made-up example of a tool call before the conversation
+    "retryOnRefusal": 1      // if the model says files "aren't attached", ask it again (0 = off; turns off live streaming)
   },
   // dir: save every request/reply to files. prompt: print what is sent to genAI.mil and its reply.
   "log": { "level": "info", "dir": "", "prompt": false }
