@@ -23,6 +23,9 @@
     // "emulate": describe tools in the prompt and read <tool_call> blocks (default).
     // "native": send opencode's real tool definitions (descriptions trimmed). Use this if
     // genAI.mil supports function calling directly.
+    // "context": the model never sees tools. The proxy reads your files into the prompt, the
+    // model replies with SEARCH/REPLACE edit blocks, and the proxy turns them into opencode
+    // edits. Try this if the model keeps saying code "is not attached".
     "mode": "emulate",
     "maxDescriptionChars": 300,      // trims opencode's long tool descriptions
     "maxParamDescriptionChars": 80,  // 0 drops parameter descriptions
@@ -33,6 +36,13 @@
     "placement": "both",
     "primer": true,          // add a tiny made-up example of a tool call before the conversation
     "retryOnRefusal": 1      // if the model says files "aren't attached", ask it again (0 = off; turns off live streaming)
+  },
+  // Settings for "mode": "context".
+  "context": {
+    "workspace": "",          // project folder; empty = the folder opencode is running in
+    "include": [],            // files always shown, e.g. ["README.md", "package.json"]
+    "maxChars": 60000,        // total characters of file contents sent per request
+    "maxFileChars": 30000     // longest single file shown
   },
   // Coding rules added to every request (next to the tool instructions). Edit freely.
   // You can also keep them in a text file, one rule per line: "rulesFile": "rules.txt"

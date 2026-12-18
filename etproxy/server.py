@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from . import context_mode as cm
 from . import emulation as em
 from .config import Config
 
@@ -21,9 +22,31 @@ log = logging.getLogger("etproxy")
 
 
 class UpstreamError(Exception):
-    def __init__(self, status: int, body: bytes):
+    def __init__(self, status: int, body: bytes, method: str = "", url: str = "", sent: dict | None = None):
         super().__init__(f"upstream returned HTTP {status}")
-        self.status, self.body = status, body
+        self.status, self.body, self.method, self.url = status, body, method, url
+        self.sent = sent or {}
+
+    def describe(self) -> str:
+        bits = []
+        if "stream" in self.sent:
+            bits.append(f"stream={str(bool(self.sent.get('stream'))).lower()}")
+        if self.sent.get("tools"):
+            bits.append(f"{len(self.sent['tools'])} native tools")
+        if self.sent.get("model"):
+            bits.append(f"model={self.sent['model']}")
+        msg = f"genAI.mil returned HTTP {self.status} for {self.method} {self.url}"
+        if bits:
+            msg += f" ({', '.join(bits)})"
+        msg += f". Response: {self.body[:300].decode('utf-8', 'replace')!r}"
+        if self.status in (400, 404, 405, 415, 422):
+            if self.sent.get("stream"):
+                msg += " Hint: the endpoint may not support streaming; set upstream.stream to false."
+            if self.sent.get("tools"):
+                msg += " Hint: it may not accept native tool definitions; use tools.mode \"emulate\"."
+            if self.status == 404 and not self.sent.get("stream") and not self.sent.get("tools"):
+                msg += " Hint: check upstream.baseURL and the model name."
+        return msg
 
 
 def _dump(cfg: Config, tag: str, data) -> None:
@@ -94,7 +117,7 @@ def upstream_open(cfg: Config, path: str, body: dict | None, auth: str | None, m
     try:
         return opener(cfg).open(req, timeout=cfg.timeout)
     except urllib.error.HTTPError as e:
-        raise UpstreamError(e.code, e.read()) from None
+        raise UpstreamError(e.code, e.read(), method, cfg.upstream_url + path, body) from None
 
 
 def iter_sse(resp):
@@ -182,6 +205,7 @@ class Handler(BaseHTTPRequestHandler):
                 with upstream_open(self.cfg, "/models", None, self.headers.get("Authorization"), "GET") as r:
                     self._send_json(r.status, r.read())
             except UpstreamError as e:
+                log.warning(e.describe())
                 self._send_json(e.status, e.body)
             except OSError as e:
                 msg = explain_unreachable(self.cfg, e)
@@ -205,6 +229,18 @@ class Handler(BaseHTTPRequestHandler):
         self._sse_started = False
         if cfg.tools_allow and body.get("tools"):
             body["tools"] = [t for t in body["tools"] if (t.get("function") or t).get("name") in cfg.tools_allow]
+        if cfg.tool_mode == "context" and body.get("tools"):
+            try:
+                return self._context(body, self.headers.get("Authorization"), bool(body.get("stream")))
+            except UpstreamError as e:
+                log.warning(e.describe())
+                return self._send_json(e.status, e.body)
+            except (BrokenPipeError, ConnectionResetError):
+                return log.info("client disconnected")
+            except OSError as e:
+                msg = explain_unreachable(cfg, e)
+                log.error(msg)
+                return self._error(502, msg)
         had_tools = bool(body.get("tools")) and cfg.tool_mode != "native"
         new = em.rewrite_request(body, cfg)
         if cfg.tool_mode == "native" and body.get("tools"):
@@ -238,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._non_stream(new, auth, had_tools, client_stream)
         except UpstreamError as e:
-            log.warning("upstream HTTP %s: %s", e.status, e.body[:500])
+            log.warning(e.describe())
             self._send_json(e.status, e.body)
         except (BrokenPipeError, ConnectionResetError):
             log.info("client disconnected")
@@ -299,10 +335,128 @@ class Handler(BaseHTTPRequestHandler):
         self._sse(last)
         self._sse("[DONE]")
 
+    # ---- context mode ----
+    def _respond(self, base: dict, message: dict, finish: str, client_stream: bool, usage=None):
+        if not client_stream:
+            out = {"id": base.get("id", "chatcmpl-etp"), "object": "chat.completion",
+                   "created": base.get("created", int(time.time())), "model": base.get("model", ""),
+                   "choices": [{"index": 0, "message": message, "finish_reason": finish}]}
+            if usage:
+                out["usage"] = usage
+            return self._send_json(200, out)
+        self._start_sse()
+        self._sse(_chunk(base, {"role": "assistant", "content": ""}))
+        if message.get("content"):
+            self._sse(_chunk(base, {"content": message["content"]}))
+        for i, tc in enumerate(message.get("tool_calls") or []):
+            self._sse(_chunk(base, {"tool_calls": [dict(tc, index=i)]}))
+        last = _chunk(base, {}, finish)
+        if usage:
+            last["usage"] = usage
+        self._sse(last)
+        self._sse("[DONE]")
+
+    def _context(self, body: dict, auth, client_stream: bool):
+        cfg = self.cfg
+        msgs = body.get("messages") or []
+        base = {"model": body.get("model", "")}
+        tool_names = {(t.get("function") or t).get("name") for t in body.get("tools") or []}
+
+        # Step 4b: opencode has read the files; now hand over the edits.
+        stash = cm.pending_for(msgs)
+        if stash:
+            log.info("context mode: sending %d change(s) to opencode", len(stash["calls"]))
+            return self._respond(base, {"role": "assistant", "content": None, "tool_calls": stash["calls"]},
+                                 "tool_calls", client_stream)
+
+        # Step 5: our changes came back. Finish without a model call if all went well.
+        done = cm.finished_batch(msgs)
+        if done and done[1] and not done[2]:
+            log.info("context mode: %d change(s) applied", len(done[0]))
+            return self._respond(base, {"role": "assistant", "content": f"Applied {len(done[0])} change(s)."},
+                                 "stop", client_stream)
+
+        root = cm.find_workspace(msgs, cfg)
+        if not root or not os.path.isdir(root):
+            msg = ("Context mode needs the project folder. opencode didn't say where it is, so set "
+                   '"context": {"workspace": "C:/path/to/project"} in proxy.jsonc (or --workspace).')
+            log.error(msg + f" (got {root!r})")
+            return self._respond(base, {"role": "assistant", "content": msg}, "stop", client_stream)
+
+        history = cm.render_history(msgs, root)
+        extra, notes, usage = [], [], None
+        reply, edits, deletes, runs, needs, resolved, problems, explanation = "", [], [], [], [], [], [], ""
+        for round_no in range(cfg.context_rounds + 1):
+            context_text, shown = cm.build_context(root, history, extra, cfg)
+            system = cm.INSTRUCTIONS
+            if em.rules_text(cfg):
+                system += "\n" + em.rules_text(cfg) + "\n"
+            convo = [dict(m) for m in history] + notes
+            if convo and convo[0].get("role") == "user":
+                convo[0] = em._prepend_text(convo[0], context_text + "\n\n---\n\n")
+            else:
+                convo.insert(0, {"role": "user", "content": context_text})
+            req = {k: v for k, v in body.items() if k not in em.NATIVE_TOOL_KEYS and k not in ("messages", "stream_options")}
+            req.update(stream=False, messages=[{"role": "system", "content": system}] + convo)
+            if cfg.tool_placement == "user":
+                req["messages"] = [m for m in req["messages"] if m["role"] != "system"]
+                req["messages"][0] = em._prepend_text(req["messages"][0], system + "\n\n---\n\n")
+            _dump(cfg, "context-request", req)
+            log.info("context mode: round %d, %d file(s) shown: %s", round_no + 1, len(shown), ", ".join(shown) or "-")
+            if cfg.log_prompt:
+                for m in req["messages"]:
+                    log.info("[%s]\n%s", m["role"], em._content_text(m["content"])[-3000:])
+            with upstream_open(cfg, "/chat/completions", req, auth) as r:
+                resp = json.loads(r.read())
+            base = {k: resp.get(k) for k in ("id", "created", "model") if resp.get(k) is not None} or base
+            usage = resp.get("usage") or usage
+            reply = em._content_text(((resp.get("choices") or [{}])[0].get("message") or {}).get("content"))
+            _dump(cfg, "context-reply", reply)
+            if cfg.log_prompt:
+                log.info("---- model reply ----\n%s\n---- end of reply ----", reply)
+
+            explanation, edits, deletes, runs, needs = cm.parse_reply(reply, root)
+            if needs and not edits and round_no < cfg.context_rounds:
+                new = [n for n in needs if n not in extra]
+                log.info("context mode: model asked for %s", ", ".join(needs))
+                extra += new
+                notes = notes + [{"role": "assistant", "content": reply},
+                                 {"role": "user", "content": "Here are the files you asked for (shown above). Continue."}]
+                if not new:
+                    break
+                continue
+            resolved, problems = cm.check_edits(root, edits)
+            if problems and round_no < cfg.context_rounds:
+                log.warning("context mode: %d block(s) did not match; asking the model to fix them", len(problems))
+                notes = notes + [{"role": "assistant", "content": reply}, {"role": "user", "content":
+                                 "Some SEARCH/REPLACE blocks could not be applied:\n\n" + "\n\n".join(problems) +
+                                 "\n\nPlease resend ALL your changes with corrected blocks."}]
+                continue
+            break
+
+        if problems:
+            explanation += "\n\n(Some changes could not be applied: " + "; ".join(p.split("\n")[0] for p in problems) + ")"
+        reads, actions = cm.to_tool_calls(root, resolved, deletes, runs, tool_names)
+        if not actions:
+            return self._respond(base, {"role": "assistant", "content": reply if not (edits or needs) else explanation},
+                                 "stop", client_stream, usage)
+        cm.remember(reads, actions, explanation)
+        first = reads or actions
+        log.info("context mode: %d edit(s), %d delete(s), %d command(s)%s", len(resolved), len(deletes), len(runs),
+                 f"; reading {len(reads)} file(s) first" if reads else "")
+        return self._respond(base, {"role": "assistant", "content": explanation or None, "tool_calls": first},
+                             "tool_calls", client_stream, usage)
+
     # ---- streaming upstream ----
     def _stream(self, new: dict, auth, had_tools: bool):
-        new = dict(new, stream=True)
-        r = upstream_open(self.cfg, "/chat/completions", new, auth)
+        try:
+            r = upstream_open(self.cfg, "/chat/completions", dict(new, stream=True), auth)
+        except UpstreamError as e:
+            if e.status not in (400, 404, 405, 415, 422, 501):
+                raise
+            log.warning("%s -- retrying without streaming, and not streaming from now on", e.describe())
+            self.cfg.upstream_stream = False
+            return self._non_stream(new, auth, had_tools, True)
         self._start_sse()
         base, usage, finish = {}, None, None
         pending, tool_buf, in_tool = "", "", False
