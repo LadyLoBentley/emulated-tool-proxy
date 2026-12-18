@@ -147,6 +147,28 @@ class UnitTests(unittest.TestCase):
         self.assertLess(len(json.dumps(new["tools"])), len(json.dumps(TOOLS)) / 2)
         self.assertEqual(new["tools"][0]["function"]["parameters"]["required"], ["command"])
 
+    def test_rules_injected(self):
+        msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "hi"}]
+        cfg = Config(rules=["Keep formatting."], tool_primer=False)
+        with_tools = em.rewrite_request({"messages": msgs, "tools": TOOLS}, cfg)
+        self.assertIn("- Keep formatting.", with_tools["messages"][0]["content"])
+        no_tools = em.rewrite_request({"messages": msgs}, cfg)
+        self.assertIn("- Keep formatting.", no_tools["messages"][0]["content"])
+        native = em.rewrite_request({"messages": msgs, "tools": TOOLS}, Config(rules=["Keep formatting."], tool_mode="native"))
+        self.assertIn("- Keep formatting.", native["messages"][0]["content"])
+        self.assertEqual(msgs[0]["content"], "sys")  # input not mutated
+
+    def test_example_config_rules_and_rules_file(self):
+        import os, tempfile
+        from etproxy.config import load_file
+        c = Config(); load_file(c, "proxy.example.jsonc")
+        self.assertTrue(any("formatting" in r for r in c.rules))
+        d = tempfile.mkdtemp()
+        open(os.path.join(d, "rules.txt"), "w").write("# my rules\n- No reformatting\nTabs stay tabs\n")
+        open(os.path.join(d, "p.jsonc"), "w").write('{"rulesFile": "rules.txt"}')
+        c = Config(); load_file(c, os.path.join(d, "p.jsonc"))
+        self.assertEqual(c.rules, ["No reformatting", "Tabs stay tabs"])
+
     def test_partial_suffix(self):
         self.assertEqual(em.partial_tag_suffix("hello <tool_"), 6)
         self.assertEqual(em.partial_tag_suffix("hello"), 0)

@@ -314,19 +314,49 @@ def trim_native_tools(tools: list, cfg) -> list:
     return out
 
 
+def rules_text(cfg) -> str:
+    rules = list(getattr(cfg, "rules", None) or [])
+    if not rules:
+        return ""
+    return "# Rules for working on code (always follow)\n" + "\n".join(f"- {r}" for r in rules)
+
+
+def _add_rules_only(body: dict, msgs: list, cfg) -> list:
+    text = rules_text(cfg)
+    if not text:
+        return msgs
+    msgs = list(msgs)
+    if getattr(cfg, "tool_placement", "system") == "user":
+        i = next((k for k, m in enumerate(msgs) if m.get("role") == "user"), None)
+        if i is not None:
+            msgs[i] = _prepend_text(msgs[i], text + "\n\n---\n\n")
+            return msgs
+    if msgs and msgs[0].get("role") == "system":
+        msgs[0] = _append_text(msgs[0], "\n\n" + text)
+    else:
+        msgs.insert(0, {"role": "system", "content": text})
+    return msgs
+
+
 def rewrite_request(body: dict, cfg) -> dict:
-    """Return a new request body with tools emulated. No-op if there are no tools."""
+    """Return a new request body with tools emulated (and rules added). Tool-free requests pass through."""
     tools = body.get("tools") or []
     if tools and getattr(cfg, "tool_mode", "emulate") == "native":
-        return dict(body, tools=trim_native_tools(tools, cfg))
+        new = dict(body, tools=trim_native_tools(tools, cfg))
+        new["messages"] = _add_rules_only(body, body.get("messages", []), cfg)
+        return new
     if not tools:
         new = {k: v for k, v in body.items() if k not in NATIVE_TOOL_KEYS}
         if any(m.get("role") == "tool" or m.get("tool_calls") for m in body.get("messages", [])):
             new["messages"] = rewrite_messages(body.get("messages", []))
+        if rules_text(cfg):
+            new["messages"] = _add_rules_only(body, new.get("messages", body.get("messages", [])), cfg)
         return new
 
     new = {k: v for k, v in body.items() if k not in NATIVE_TOOL_KEYS}
     prompt = build_tool_prompt(tools, body.get("tool_choice"), cfg.desc_chars, cfg.param_desc_chars)
+    if rules_text(cfg):
+        prompt += "\n" + rules_text(cfg) + "\n"
     msgs = rewrite_messages(body.get("messages", []))
 
     if getattr(cfg, "tool_primer", False):

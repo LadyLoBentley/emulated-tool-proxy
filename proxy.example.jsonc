@@ -34,6 +34,17 @@
     "primer": true,          // add a tiny made-up example of a tool call before the conversation
     "retryOnRefusal": 1      // if the model says files "aren't attached", ask it again (0 = off; turns off live streaming)
   },
+  // Coding rules added to every request (next to the tool instructions). Edit freely.
+  // You can also keep them in a text file, one rule per line: "rulesFile": "rules.txt"
+  "rules": [
+    "Make the smallest change that does the job. Do not rewrite code you were not asked to change.",
+    "Keep the existing formatting, indentation, quote style, naming and import order. Do not reformat untouched lines.",
+    "Do not rename, move or delete files, functions or variables unless asked.",
+    "Do not add or remove comments, blank lines or whitespace outside the lines you change.",
+    "Use the edit tool for small changes instead of rewriting whole files with write.",
+    "Read a file before editing it, and match its style.",
+    "Ask before deleting files or making large changes."
+  ],
   // dir: save every request/reply to files. prompt: print what is sent to genAI.mil and its reply.
   "log": { "level": "info", "dir": "", "prompt": false }
 }

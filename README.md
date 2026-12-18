@@ -232,6 +232,23 @@ If it still refuses:
 
 ---
 
+## Coding rules
+
+`proxy.jsonc` has a `"rules"` list that goes to the model with every request, alongside the tool instructions. The example starts with rules like "keep the existing formatting" and "make the smallest change". Add, remove or reword them to suit you:
+
+```jsonc
+"rules": [
+  "Keep the existing formatting, indentation and quote style. Do not reformat untouched lines.",
+  "Make the smallest change that does the job."
+],
+```
+
+If you'd rather keep them in a separate file, put one rule per line in `rules.txt` (next to `proxy.jsonc`) and set `"rulesFile": "rules.txt"`. Restart the proxy after changing rules. The proxy window shows how many rules are active (`N coding rules`).
+
+This works even if genAI.mil ignores opencode's own `AGENTS.md`, because the proxy adds the rules itself.
+
+---
+
 ## Without uv
 
 If you'd rather use Python directly (3.9 or newer), Step 4 becomes:

@@ -28,6 +28,7 @@ class Config:
     param_desc_chars: int = 80      # max chars of each parameter description (0 = drop)
     tools_allow: list = field(default_factory=list)  # empty = expose all tools
     stop_after_call: bool = False
+    rules: list = field(default_factory=list)  # coding rules added to every request
     tool_mode: str = "emulate"      # emulate | native (send real tool definitions, only trimmed)
     tool_placement: str = "both"    # system | user | both (system + short reminder in the last user message)
     tool_reminder: bool = True
@@ -80,6 +81,16 @@ def load_file(cfg: Config, path: str) -> None:
     with open(path, encoding="utf-8-sig") as f:  # -sig: tolerate Notepad's BOM
         data = json.loads(_strip_jsonc(f.read()))
     listen, up, tools, log = (data.get(k) or {} for k in ("listen", "upstream", "tools", "log"))
+    rules = list(data.get("rules") or [])
+    if data.get("rulesFile"):
+        rpath = os.path.join(os.path.dirname(os.path.abspath(path)), _env_expand(data["rulesFile"]))
+        with open(rpath, encoding="utf-8-sig") as rf:
+            for line in rf:
+                line = line.strip().lstrip("-*").strip()
+                if line and not line.startswith("#"):
+                    rules.append(line)
+    if rules:
+        cfg.rules = rules
     mapping = {
         "host": listen.get("host"), "port": listen.get("port"),
         "upstream_url": up.get("baseURL"), "upstream_api_key": up.get("apiKey"),

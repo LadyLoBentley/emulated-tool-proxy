@@ -213,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
         if had_tools:
             before = len(json.dumps(body.get("tools")))
             after = len(new["messages"][0]["content"]) if isinstance(new["messages"][0].get("content"), str) else 0
-            log.info("tool block placed in: %s", cfg.tool_placement)
+            log.info("tool block placed in: %s; %d coding rules", cfg.tool_placement, len(cfg.rules))
             log.info("emulating %d tools (native schema %d chars -> prompt section ~%d chars incl. system)",
                      len(body["tools"]), before, after)
         if cfg.log_prompt:
