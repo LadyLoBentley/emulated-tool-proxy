@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import sys
+import time
 import json
 import os
 import re
@@ -122,9 +124,15 @@ def load(argv=None) -> Config:
         if not os.path.exists(path):
             p.error(f"config file not found: {os.path.abspath(path)}")
         load_file(cfg, path)
-        url_from = f"the config file {os.path.abspath(path)}"
+        url_from = (f"the config file {os.path.abspath(path)} "
+                    f"(last saved {time.strftime('%Y-%m-%d %H:%M', time.localtime(os.path.getmtime(path)))})")
     else:
         url_from = f"nowhere (no proxy.jsonc in {os.getcwd()})"
+    for stray in ("proxy.jsonc.txt", "proxy.json", "proxy.jsonc.jsonc"):
+        if os.path.exists(stray):
+            print(f"etproxy: warning: found {os.path.abspath(stray)}. The proxy reads proxy.jsonc, not this file. "
+                  "If you edited it in Notepad, it may have added an extra extension; rename it to proxy.jsonc.",
+                  file=sys.stderr)
     if os.environ.get("ETP_UPSTREAM_URL"):
         url_from = "the ETP_UPSTREAM_URL environment variable"
     if a.upstream_url:

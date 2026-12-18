@@ -264,3 +264,30 @@ class ConfigLoading(unittest.TestCase):
             del os.environ["ETP_UPSTREAM_URL"]
         self.assertEqual(cfg.upstream_url, "https://env.example.mil/v1")
         self.assertIn("ETP_UPSTREAM_URL environment variable", cfg.upstream_url_source)
+
+    def test_windows_saved_example_with_real_url(self):
+        # The shipped example, edited like on Windows: real https URL, CRLF, UTF-8 BOM.
+        import os, tempfile
+        from etproxy.config import load
+        text = open("proxy.example.jsonc", encoding="utf-8").read()
+        text = text.replace("https://YOUR-GENAI-MIL-ENDPOINT/v1", "https://api.genai.example.mil/v1")
+        path = os.path.join(tempfile.mkdtemp(), "proxy.jsonc")
+        with open(path, "wb") as f:
+            f.write(b"\xef\xbb\xbf" + text.replace("\n", "\r\n").encode())
+        cfg = load(["-c", path])
+        self.assertEqual(cfg.upstream_url, "https://api.genai.example.mil/v1")
+        self.assertEqual(cfg.desc_chars, 300)
+
+    def test_notepad_txt_file_is_flagged(self):
+        import io, os, tempfile, contextlib
+        from etproxy.config import load
+        d = tempfile.mkdtemp(); cwd = os.getcwd()
+        open(os.path.join(d, "proxy.jsonc.txt"), "w").write("{}")
+        err = io.StringIO()
+        try:
+            os.chdir(d)
+            with contextlib.redirect_stderr(err):
+                load(["--upstream-url", "https://x.example.mil/v1"])
+        finally:
+            os.chdir(cwd)
+        self.assertIn("proxy.jsonc.txt", err.getvalue())
