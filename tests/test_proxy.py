@@ -559,6 +559,19 @@ class ContextMode(unittest.TestCase):
         self.assertIn("SECRET_VALUE = 7", json.dumps(FakeUpstream.last_body["messages"]))
         self.assertEqual(ch["message"]["content"], "It is 7.")
 
+    def test_grep_list_and_line_ranges(self):
+        FakeUpstream.reply_queue = [
+            "GREP: return a\nLIST: src\nNEED: src/app.py:5-5",
+            "src/app.py\n<<<<<<< SEARCH\n    return a - b\n=======\n    return a + b\n>>>>>>> REPLACE",
+        ]
+        ch = self.ask([{"role": "system", "content": f"Working directory: {self.root}"},
+                       {"role": "user", "content": "fix the math"}])
+        note = FakeUpstream.last_body["messages"][-1]["content"]
+        self.assertIn("src/app.py:2: return a - b", note)
+        self.assertIn("LIST src:\napp.py\nutil.py", note)
+        self.assertIn("src/app.py lines 5-5 of 5:\n```\nprint(add(1, 2))", note)
+        self.assertEqual(ch["message"]["tool_calls"][0]["function"]["name"], "read")
+
     def test_history_drops_refusals_and_reminders(self):
         from etproxy import context_mode as cm
         h = cm.render_history([

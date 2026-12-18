@@ -37,7 +37,7 @@ class Config:
     context_include: list = field(default_factory=list)  # globs always shown, e.g. ["README.md"]
     context_auto: bool = True       # context mode: also send small files until maxChars is used
     context_auto_max_file_chars: int = 12000  # context mode: largest file sent automatically
-    context_rounds: int = 3         # context mode: extra model calls for NEED / fixing blocks
+    context_rounds: int = 8         # context mode: extra model calls per request for lookups / fixing blocks
     tool_placement: str = "both"    # system | user | both (system + short reminder in the last user message)
     tool_reminder: bool = True
     tool_primer: bool = True        # add a short made-up example exchange of the protocol

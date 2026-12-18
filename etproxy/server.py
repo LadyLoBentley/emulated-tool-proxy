@@ -432,13 +432,20 @@ class Handler(BaseHTTPRequestHandler):
                                      "I've added those files above. Please continue with the task."}]
                     continue
             if needs and not edits and round_no < cfg.context_rounds:
-                new = [n for n in needs if n not in extra]
-                log.info("context mode: model asked for %s", ", ".join(needs))
-                extra += new
+                answers, added = [], []
+                for item in needs:
+                    text, whole = cm.lookup(root, item, cfg)
+                    if text:
+                        answers.append(text)
+                    if whole and whole not in extra:
+                        extra.append(whole)
+                        added.append(whole)
+                log.info("context mode: model looked up %s", ", ".join(i if isinstance(i, str) else f"{i[0]} {i[1]}"
+                                                                   for i in needs))
+                if added:
+                    answers.append("Added to the code above: " + ", ".join(added))
                 notes = notes + [{"role": "assistant", "content": reply},
-                                 {"role": "user", "content": "Here are the files you asked for (shown above). Continue."}]
-                if not new:
-                    break
+                                 {"role": "user", "content": "\n\n".join(answers) + "\n\nContinue with the task."}]
                 continue
             resolved, problems = cm.check_edits(root, edits)
             if problems and round_no < cfg.context_rounds:

@@ -55,9 +55,13 @@ the new lines
 - To create a new file, use an empty SEARCH section and put the whole file in REPLACE.
 - To delete a file, write a line:  DELETE: path/to/file.ext
 - To run a shell command (tests, installs, git), write a line:  RUN: the command
-- If you need to see a file that is not shown below, reply with only lines like
-  NEED: path/to/file.ext
-  and nothing else. You will then get the file.
+- To look things up before answering, reply with only lookup lines, and nothing else.
+  You will get the results and can then continue (you can do this several times):
+  NEED: path/to/file.ext            (show a whole file)
+  NEED: path/to/file.ext:200-320    (show only those lines of a long file)
+  GREP: regular expression          (search all files; shows file:line: text)
+  LIST: path/to/folder              (list a folder's files)
+- To see a command's output (tests, builds, git log), use RUN:. Its output comes back to you.
 - Paths are relative to the project root shown below.
 - Briefly say what you are changing and why, before the blocks. If no change is needed, just answer.
 """
@@ -68,6 +72,9 @@ _BLOCK_RE = re.compile(
     re.S | re.M,
 )
 _NEED_RE = re.compile(r"^\s*NEED:\s*(.+?)\s*$", re.M)
+_GREP_RE = re.compile(r"^\s*GREP:\s*(.+?)\s*$", re.M)
+_LIST_RE = re.compile(r"^\s*LIST:\s*(.*?)\s*$", re.M)
+_RANGE_RE = re.compile(r"^(.*?):(\d+)\s*-\s*(\d+)$")
 _DELETE_RE = re.compile(r"^\s*DELETE:\s*(.+?)\s*$", re.M)
 _RUN_RE = re.compile(r"^\s*RUN:\s*(.+?)\s*$", re.M)
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
@@ -265,6 +272,47 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
 # Parsing the model's reply
 # --------------------------------------------------------------------------
 
+def lookup(root: str, item, cfg) -> tuple[str, str | None]:
+    """Answer one NEED/GREP/LIST item. Returns (text for the model, whole-file path to add or None)."""
+    if isinstance(item, tuple) and item[0] == "GREP":
+        try:
+            rx = re.compile(item[1])
+        except re.error:
+            rx = re.compile(re.escape(item[1]))
+        hits = []
+        for rel in list_files(root, cfg.context_max_listed * 10):
+            text = read_file(root, rel)
+            if text is None:
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                if rx.search(line):
+                    hits.append(f"{rel}:{n}: {line.strip()[:200]}")
+                    if len(hits) >= 200:
+                        break
+            if len(hits) >= 200:
+                hits.append("... (more matches not shown; narrow the search)")
+                break
+        return f"GREP {item[1]} results:\n" + ("\n".join(hits) or "(no matches)"), None
+    if isinstance(item, tuple) and item[0] == "LIST":
+        folder = abs_path(root, item[1])
+        if not os.path.isdir(folder):
+            return f"LIST {item[1]}: not a folder", None
+        names = sorted(n + ("/" if os.path.isdir(os.path.join(folder, n)) else "") for n in os.listdir(folder)
+                       if n not in SKIP_DIRS)
+        return f"LIST {item[1]}:\n" + "\n".join(names[:500]), None
+    m = _RANGE_RE.match(item)
+    if m:
+        rel, a, b = norm_rel(root, m.group(1)), int(m.group(2)), int(m.group(3))
+        text = read_file(root, rel)
+        if text is None:
+            return f"{rel}: file not found", None
+        lines = text.splitlines(keepends=True)
+        return f"{rel} lines {a}-{min(b, len(lines))} of {len(lines)}:\n```\n{''.join(lines[a - 1:b])}```", None
+    if read_file(root, item) is None:
+        return f"{item}: file not found (check the file list)", None
+    return "", item
+
+
 def unseen_mentions(reply: str, root: str, shown: list[str], cfg) -> list[str]:
     """Project files the model talks about but hasn't been shown."""
     files = list_files(root, cfg.context_max_listed)
@@ -282,8 +330,11 @@ def parse_reply(text: str, root: str):
     deletes = [norm_rel(root, p) for p in _DELETE_RE.findall(text)]
     runs = [c.strip("`") for c in _RUN_RE.findall(text)]
     needs = [norm_rel(root, p) for p in _NEED_RE.findall(text)]
+    needs += [("GREP", g.strip("`")) for g in _GREP_RE.findall(text)]
+    needs += [("LIST", norm_rel(root, l) or ".") for l in _LIST_RE.findall(text)]
     first = min([m.start() for m in _BLOCK_RE.finditer(text)] +
-                [m.start() for r in (_DELETE_RE, _RUN_RE, _NEED_RE) for m in r.finditer(text)] + [len(text)])
+                [m.start() for r in (_DELETE_RE, _RUN_RE, _NEED_RE, _GREP_RE, _LIST_RE) for m in r.finditer(text)]
+                + [len(text)])
     explanation = text[:first].strip()
     # Drop a dangling path line right before the first block.
     if edits and explanation and explanation.splitlines()[-1].strip().replace("\\", "/").endswith(edits[0]["path"]):
