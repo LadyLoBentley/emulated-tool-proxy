@@ -228,7 +228,41 @@ If it still refuses:
 2. **Watch what's sent.** Start the proxy with `--log-prompt`, ask again, and look at the lines between `---- model reply ----` and `---- end of reply ----`. If you see `<tool_call>`, it worked.
 3. **Try `"placement": "user"`** under `"tools"` in `proxy.jsonc`, then restart the proxy.
 4. **Use a Pro model** if you're on Flash or Lite.
-5. **Try native mode.** If genAI.mil supports tool calling directly (another proxy that works with it suggests it might), set `"mode": "native"` under `"tools"`. opencode's real tool definitions are then sent with trimmed descriptions, so it still saves tokens. The proxy window shows `native tools: ... chars`.
+5. **Try context mode** (see below). This is the approach that works with other genAI.mil proxies.
+6. **Try native mode.** If genAI.mil supports tool calling directly (another proxy that works with it suggests it might), set `"mode": "native"` under `"tools"`. opencode's real tool definitions are then sent with trimmed descriptions, so it still saves tokens. The proxy window shows `native tools: ... chars`.
+
+---
+
+## Context mode (recommended if the model says code "is not attached")
+
+In context mode the model never hears about tools at all, so genAI.mil's instructions never get in the way:
+
+1. The proxy reads your project itself. It sends the model a list of your files, plus the full text of every file you mention (by name or path) and any files the model asks for.
+2. The model answers in plain text, with "change this to that" blocks:
+   ```
+   src/app.py
+   <<<<<<< SEARCH
+       return a - b
+   =======
+       return a + b
+   >>>>>>> REPLACE
+   ```
+   It can also write `DELETE: path` to delete a file, `RUN: command` to run a command, or `NEED: path` to see another file.
+3. The proxy turns that into opencode's normal edit, write and command steps. opencode applies them and asks for your approval as usual. You'll briefly see opencode read each file before it edits it. That's expected, because opencode needs that before making changes.
+
+Start it with:
+
+```
+uv run python -m etproxy -c proxy.jsonc --tool-mode context
+```
+
+or set `"mode": "context"` under `"tools"` in `proxy.jsonc`.
+
+Tips:
+- **Mention the files** you want worked on (for example "fix the bug in src/app.py"). The model can also ask for files it needs.
+- The proxy window shows which files it sent (`context mode: round 1, 2 file(s) shown: ...`) and what it's applying.
+- If the window says it can't find the project folder, set `"workspace"` under `"context"` in `proxy.jsonc` to your project folder.
+- Big projects: only file *names* are listed. File contents are sent only for the files mentioned, up to `maxChars`.
 
 ---
 

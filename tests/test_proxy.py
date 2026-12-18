@@ -431,3 +431,110 @@ class StreamFallback(unittest.TestCase):
             self.assertFalse(cfg.upstream_stream)
         finally:
             px.shutdown(); up.shutdown()
+
+
+class ContextMode(unittest.TestCase):
+    """Simulates opencode talking to the proxy in context mode, with a scripted model."""
+
+    def setUp(self):
+        import tempfile, os
+        self.root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.root, "src"))
+        with open(os.path.join(self.root, "src", "app.py"), "w", newline="") as f:
+            f.write("def add(a, b):\r\n    return a - b\r\n\r\n\r\nprint(add(1, 2))\r\n")
+        with open(os.path.join(self.root, "src", "util.py"), "w") as f:
+            f.write("X = 1\n")
+        with open(os.path.join(self.root, "old.txt"), "w") as f:
+            f.write("bye\n")
+        self.up = start(ThreadingHTTPServer(("127.0.0.1", 0), FakeUpstream))
+        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{self.up.server_address[1]}/v1", tool_mode="context",
+                     rules=["Keep formatting."])
+        self.px = start(make_server(cfg))
+        self.url = f"http://127.0.0.1:{self.px.server_address[1]}/v1/chat/completions"
+        self.tools = [{"type": "function", "function": {"name": n, "parameters": {"type": "object", "properties": {}}}}
+                      for n in ("read", "edit", "write", "bash", "glob")]
+
+    def tearDown(self):
+        self.px.shutdown(); self.up.shutdown()
+
+    def ask(self, messages, stream=False):
+        body = {"model": "m", "stream": stream, "tools": self.tools, "messages": messages}
+        req = urllib.request.Request(self.url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req) as r:
+            return json.loads(r.read())["choices"][0]
+
+    def test_full_edit_cycle(self):
+        import os
+        FakeUpstream.reply_queue = [
+            "NEED: src/app.py",
+            "The add function subtracts. Fixing it, adding a helper, and removing old.txt.\n\n"
+            "src/app.py\n<<<<<<< SEARCH\ndef add(a, b):\n    return a - b\n=======\ndef add(a, b):\n    return a + b\n>>>>>>> REPLACE\n\n"
+            "src/new_helper.py\n<<<<<<< SEARCH\n=======\ndef helper():\n    return 42\n>>>>>>> REPLACE\n\n"
+            "DELETE: old.txt\n",
+        ]
+        msgs = [{"role": "system", "content": f"You are opencode.\nWorking directory: {self.root}\nUse tools."},
+                {"role": "user", "content": "fix the add bug"}]
+        ch = self.ask(msgs)
+        # The model saw files as plain text and no tool vocabulary.
+        sent = FakeUpstream.last_body
+        self.assertNotIn("tools", sent)
+        joined = json.dumps(sent["messages"])
+        self.assertIn("src/app.py", joined)
+        self.assertIn("return a - b", joined)
+        self.assertIn("Keep formatting.", joined)
+        self.assertNotIn("Use tools.", joined)
+        # First opencode is asked to read the existing file it will edit.
+        self.assertEqual(ch["finish_reason"], "tool_calls")
+        calls = ch["message"]["tool_calls"]
+        self.assertEqual([c["function"]["name"] for c in calls], ["read"])
+        self.assertIn("The add function subtracts", ch["message"]["content"])
+        msgs += [ch["message"], {"role": "tool", "tool_call_id": calls[0]["id"], "content": "<file>...</file>"}]
+        # Then the edits, without another model call.
+        FakeUpstream.reply_queue = ["SHOULD NOT BE USED"]
+        ch = self.ask(msgs, stream=False)
+        names = [c["function"]["name"] for c in ch["message"]["tool_calls"]]
+        self.assertEqual(names, ["edit", "write", "bash"])
+        edit = json.loads(ch["message"]["tool_calls"][0]["function"]["arguments"])
+        self.assertEqual(edit["filePath"], os.path.join(self.root, "src", "app.py"))
+        self.assertEqual(edit["oldString"], "def add(a, b):\r\n    return a - b")  # matched the CRLF file
+        self.assertEqual(edit["newString"], "def add(a, b):\r\n    return a + b")
+        write = json.loads(ch["message"]["tool_calls"][1]["function"]["arguments"])
+        self.assertEqual(write["content"], "def helper():\n    return 42\n")
+        bash = json.loads(ch["message"]["tool_calls"][2]["function"]["arguments"])
+        self.assertEqual(bash["command"], 'rm "old.txt"')
+        self.assertEqual(FakeUpstream.reply_queue, ["SHOULD NOT BE USED"])
+        # Results come back fine: finish without a model call.
+        msgs += [ch["message"]] + [{"role": "tool", "tool_call_id": c["id"], "content": "Edit applied successfully."}
+                                   for c in ch["message"]["tool_calls"]]
+        ch = self.ask(msgs)
+        self.assertEqual(ch["finish_reason"], "stop")
+        self.assertIn("Applied 3 change(s)", ch["message"]["content"])
+        FakeUpstream.reply_queue = []
+        # Next user turn: history is rendered as plain text, no tool calls.
+        msgs += [ch["message"], {"role": "user", "content": "thanks"}]
+        FakeUpstream.reply_text = "You're welcome."
+        ch = self.ask(msgs, stream=True) if False else self.ask(msgs)
+        sent = json.dumps(FakeUpstream.last_body["messages"])
+        self.assertIn("<<<<<<< SEARCH", sent)
+        self.assertIn("DELETE: old.txt", sent)
+        self.assertNotIn("tool_call", sent)
+        self.assertEqual(ch["message"]["content"], "You're welcome.")
+
+    def test_bad_search_is_sent_back_to_model(self):
+        FakeUpstream.reply_queue = [
+            "src/util.py\n<<<<<<< SEARCH\nY = 2\n=======\nY = 3\n>>>>>>> REPLACE",
+            "src/util.py\n<<<<<<< SEARCH\nX = 1\n=======\nX = 2\n>>>>>>> REPLACE",
+        ]
+        msgs = [{"role": "system", "content": f"Working directory: {self.root}"},
+                {"role": "user", "content": "bump X in util.py"}]
+        ch = self.ask(msgs)
+        self.assertIn("SEARCH text was not found", json.dumps(FakeUpstream.last_body["messages"]))
+        self.assertEqual(ch["message"]["tool_calls"][0]["function"]["name"], "read")
+
+    def test_plain_answer_and_missing_workspace(self):
+        FakeUpstream.reply_queue = ["It is a calculator."]
+        ch = self.ask([{"role": "system", "content": f"Working directory: {self.root}"},
+                       {"role": "user", "content": "what does this project do?"}])
+        self.assertEqual((ch["finish_reason"], ch["message"]["content"]), ("stop", "It is a calculator."))
+        ch = self.ask([{"role": "user", "content": "hi"}])
+        self.assertIn("workspace", ch["message"]["content"])
