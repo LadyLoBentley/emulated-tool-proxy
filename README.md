@@ -66,7 +66,7 @@ Put your genAI.mil API address here. Use the part **before** `/chat/completions`
 
 Leave everything else as it is for now.
 
-**Windows Notepad warning:** when you save, Notepad may quietly name the file `proxy.jsonc.txt`, and Windows hides the `.txt`. The proxy then keeps reading the old, unedited `proxy.jsonc`. When saving, set "Save as type" to **All files**, or use VS Code or Notepad++. To check, run `dir proxy*` in the folder. You should see `proxy.jsonc` and **not** `proxy.jsonc.txt`.
+**Keep just one settings file.** The proxy reads `proxy.jsonc` (or `proxy.json` if there's no `proxy.jsonc`). If you have both, or Notepad saved yours as `proxy.jsonc.txt` (Windows hides the `.txt`), your edits may land in a file the proxy isn't reading. Run `dir proxy*` and make sure only one of them is there besides `proxy.example.jsonc`. The proxy also warns you if it finds more than one.
 
 ---
 
