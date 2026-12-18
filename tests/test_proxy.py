@@ -531,6 +531,47 @@ class ContextMode(unittest.TestCase):
         self.assertIn("SEARCH text was not found", json.dumps(FakeUpstream.last_body["messages"]))
         self.assertEqual(ch["message"]["tool_calls"][0]["function"]["name"], "read")
 
+    def test_contents_sent_without_exact_mention(self):
+        from etproxy import context_mode as cm
+        files = cm.list_files(self.root, 100)
+        self.assertEqual(cm.mentioned_files("look at src\\util.py please", files), ["src/util.py"])
+        self.assertIn("src/util.py", cm.mentioned_files("the util module is wrong", files))
+        # No file named at all: small files are still sent (auto include).
+        FakeUpstream.reply_queue = ["Looks fine."]
+        self.ask([{"role": "system", "content": f"Working directory: {self.root}"},
+                  {"role": "user", "content": "review my code"}])
+        sent = json.dumps(FakeUpstream.last_body["messages"])
+        self.assertIn("return a - b", sent)
+        self.assertIn("X = 1", sent)
+
+    def test_model_mentioning_unseen_file_triggers_fetch(self):
+        import os
+        cfg = self.px.RequestHandlerClass.cfg
+        cfg.context_auto = False
+        with open(os.path.join(self.root, "src", "deep.py"), "w") as f:
+            f.write("SECRET_VALUE = 7\n")
+        FakeUpstream.reply_queue = ["I would need to see src/deep.py to answer.", "It is 7."]
+        try:
+            ch = self.ask([{"role": "system", "content": f"Working directory: {self.root}"},
+                           {"role": "user", "content": "what is the value?"}])
+        finally:
+            cfg.context_auto = True
+        self.assertIn("SECRET_VALUE = 7", json.dumps(FakeUpstream.last_body["messages"]))
+        self.assertEqual(ch["message"]["content"], "It is 7.")
+
+    def test_grep_list_and_line_ranges(self):
+        FakeUpstream.reply_queue = [
+            "GREP: return a\nLIST: src\nNEED: src/app.py:5-5",
+            "src/app.py\n<<<<<<< SEARCH\n    return a - b\n=======\n    return a + b\n>>>>>>> REPLACE",
+        ]
+        ch = self.ask([{"role": "system", "content": f"Working directory: {self.root}"},
+                       {"role": "user", "content": "fix the math"}])
+        note = FakeUpstream.last_body["messages"][-1]["content"]
+        self.assertIn("src/app.py:2: return a - b", note)
+        self.assertIn("LIST src:\napp.py\nutil.py", note)
+        self.assertIn("src/app.py lines 5-5 of 5:\n```\nprint(add(1, 2))", note)
+        self.assertEqual(ch["message"]["tool_calls"][0]["function"]["name"], "read")
+
     def test_history_drops_refusals_and_reminders(self):
         from etproxy import context_mode as cm
         h = cm.render_history([

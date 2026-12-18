@@ -252,11 +252,24 @@ In context mode the model never hears about tools at all, so genAI.mil's instruc
 
 Context mode is the **default**. When the proxy starts, check that the first lines say `=== TOOL MODE: CONTEXT ...`. If they don't, your `proxy.jsonc` probably has `"mode": "emulate"` under `"tools"`. Change it to `"context"`, or start with `--tool-mode context`.
 
+**What it can do, compared with regular tools.** Behind the scenes the model can:
+- read any file (`NEED: path`), or part of a long file (`NEED: path:200-320`),
+- search the whole project (`GREP: pattern`) and list folders (`LIST: folder`),
+- create, edit and delete files, across as many files as needed,
+- run commands such as tests or git (`RUN: ...`) and see the output, then keep going.
+
+It can do several lookups in a row (up to `"rounds"`, default 8) before answering, so it works on real projects, not just small ones. Edits and commands still go through opencode, so you approve them the same way as always.
+
+**Differences from regular tools:**
+- Each lookup round is an extra request to genAI.mil, so a big task can take a bit longer.
+- Everything sent has to fit within `"maxChars"` per request (default 60,000 characters, about 15,000 tokens). Raise it in `proxy.jsonc` if your model allows more. Gemini Pro handles far more.
+- opencode extras like the to-do list, web fetch and sub-agents aren't used in this mode.
+
 Tips:
-- **Mention the files** you want worked on (for example "fix the bug in src/app.py"). The model can also ask for files it needs.
-- The proxy window shows which files it sent (`context mode: round 1, 2 file(s) shown: ...`) and what it's applying.
+- **Which files get sent:** files you mention (by path, by name, or by name without the extension, like "app"), files the model asks for or talks about, and then other small files until the `maxChars` budget is used. On small projects that means the whole project.
+- The proxy window shows each file it sent and why (`context mode: round 1, project ..., 3 file(s) sent: src/app.py (mentioned), README.md (auto), ...`).
 - If the window says it can't find the project folder, set `"workspace"` under `"context"` in `proxy.jsonc` to your project folder.
-- Big projects: only file *names* are listed. File contents are sent only for the files mentioned, up to `maxChars`.
+- Big projects: mentioned files come first, and everything is capped at `maxChars` characters per request. Raise it if your model allows more. Set `"autoInclude": false` under `"context"` to send only mentioned files.
 
 ---
 

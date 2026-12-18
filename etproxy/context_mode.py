@@ -55,9 +55,13 @@ the new lines
 - To create a new file, use an empty SEARCH section and put the whole file in REPLACE.
 - To delete a file, write a line:  DELETE: path/to/file.ext
 - To run a shell command (tests, installs, git), write a line:  RUN: the command
-- If you need to see a file that is not shown below, reply with only lines like
-  NEED: path/to/file.ext
-  and nothing else. You will then get the file.
+- To look things up before answering, reply with only lookup lines, and nothing else.
+  You will get the results and can then continue (you can do this several times):
+  NEED: path/to/file.ext            (show a whole file)
+  NEED: path/to/file.ext:200-320    (show only those lines of a long file)
+  GREP: regular expression          (search all files; shows file:line: text)
+  LIST: path/to/folder              (list a folder's files)
+- To see a command's output (tests, builds, git log), use RUN:. Its output comes back to you.
 - Paths are relative to the project root shown below.
 - Briefly say what you are changing and why, before the blocks. If no change is needed, just answer.
 """
@@ -68,6 +72,9 @@ _BLOCK_RE = re.compile(
     re.S | re.M,
 )
 _NEED_RE = re.compile(r"^\s*NEED:\s*(.+?)\s*$", re.M)
+_GREP_RE = re.compile(r"^\s*GREP:\s*(.+?)\s*$", re.M)
+_LIST_RE = re.compile(r"^\s*LIST:\s*(.*?)\s*$", re.M)
+_RANGE_RE = re.compile(r"^(.*?):(\d+)\s*-\s*(\d+)$")
 _DELETE_RE = re.compile(r"^\s*DELETE:\s*(.+?)\s*$", re.M)
 _RUN_RE = re.compile(r"^\s*RUN:\s*(.+?)\s*$", re.M)
 _REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
@@ -129,18 +136,24 @@ def read_file(root: str, rel: str):
 
 
 def mentioned_files(text: str, files: list[str]) -> list[str]:
+    """Files named in `text` by path, file name, or (if unique) name without extension."""
     hits = []
-    low = text.lower()
-    by_base = {}
+    low = text.lower().replace("\\", "/")
+    by_base, by_stem = {}, {}
     for f in files:
-        by_base.setdefault(os.path.basename(f).lower(), []).append(f)
+        base = os.path.basename(f).lower()
+        by_base.setdefault(base, []).append(f)
+        by_stem.setdefault(os.path.splitext(base)[0], []).append(f)
     for f in files:
         if f.lower() in low:
             hits.append(f)
     for base, paths in by_base.items():
-        if len(base) > 3 and re.search(r"(?<![\w./-])" + re.escape(base) + r"(?![\w-])", low):
-            if len(paths) <= 3:
-                hits.extend(p for p in paths if p not in hits)
+        if len(base) > 3 and len(paths) <= 3 and re.search(r"(?<![\w-])" + re.escape(base) + r"(?![\w-])", low):
+            hits.extend(p for p in paths if p not in hits)
+    for stem, paths in by_stem.items():
+        if len(stem) >= 4 and len(paths) == 1 and paths[0] not in hits and \
+                re.search(r"(?<![\w./-])" + re.escape(stem) + r"(?![\w./-])", low):
+            hits.append(paths[0])
     return hits
 
 
@@ -206,12 +219,35 @@ def render_history(messages: list, root: str) -> list:
 def build_context(root: str, history: list, extra: list[str], cfg) -> str:
     files = list_files(root, cfg.context_max_listed)
     recent_text = "\n".join(m["content"] for m in history[-6:] if isinstance(m.get("content"), str))
-    wanted = []
-    for f in list(extra) + mentioned_files(recent_text, files):
+    wanted, why = [], {}
+    def want(f, reason):
         if f not in wanted:
             wanted.append(f)
+            why[f] = reason
+    for f in extra:
+        want(f, "asked for")
+    for f in mentioned_files(recent_text, files):
+        want(f, "mentioned")
     for pattern in cfg.context_include:
-        wanted += [f for f in files if fnmatch.fnmatch(f, pattern) and f not in wanted]
+        for f in files:
+            if fnmatch.fnmatch(f, pattern):
+                want(f, "include")
+    if getattr(cfg, "context_auto", True):
+        # Fill the rest of the budget with small files, shallow ones first.
+        def size(f):
+            try:
+                return os.path.getsize(abs_path(root, f))
+            except OSError:
+                return 1 << 30
+        used = sum(min(size(f), cfg.context_max_file_chars) for f in wanted)
+        for f in sorted(files, key=lambda f: (f.count("/"), size(f))):
+            sz = size(f)
+            if f in wanted or sz > cfg.context_auto_max_file_chars:
+                continue
+            if used + sz > cfg.context_max_chars:
+                break
+            used += sz
+            want(f, "auto")
 
     parts = ["# Files in my project",  "\n".join(files) or "(empty)"]
     budget = cfg.context_max_chars
@@ -227,7 +263,7 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
             parts.append(f"# {rel}\n(not shown: context budget used up)")
             continue
         budget -= len(text)
-        shown.append(rel)
+        shown.append(f"{rel} ({why.get(rel, '?')})")
         parts.append(f"# {rel}\n```\n{text}\n```")
     return "Here is my code:\n\n" + "\n\n".join(parts), shown
 
@@ -235,6 +271,54 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
 # --------------------------------------------------------------------------
 # Parsing the model's reply
 # --------------------------------------------------------------------------
+
+def lookup(root: str, item, cfg) -> tuple[str, str | None]:
+    """Answer one NEED/GREP/LIST item. Returns (text for the model, whole-file path to add or None)."""
+    if isinstance(item, tuple) and item[0] == "GREP":
+        try:
+            rx = re.compile(item[1])
+        except re.error:
+            rx = re.compile(re.escape(item[1]))
+        hits = []
+        for rel in list_files(root, cfg.context_max_listed * 10):
+            text = read_file(root, rel)
+            if text is None:
+                continue
+            for n, line in enumerate(text.splitlines(), 1):
+                if rx.search(line):
+                    hits.append(f"{rel}:{n}: {line.strip()[:200]}")
+                    if len(hits) >= 200:
+                        break
+            if len(hits) >= 200:
+                hits.append("... (more matches not shown; narrow the search)")
+                break
+        return f"GREP {item[1]} results:\n" + ("\n".join(hits) or "(no matches)"), None
+    if isinstance(item, tuple) and item[0] == "LIST":
+        folder = abs_path(root, item[1])
+        if not os.path.isdir(folder):
+            return f"LIST {item[1]}: not a folder", None
+        names = sorted(n + ("/" if os.path.isdir(os.path.join(folder, n)) else "") for n in os.listdir(folder)
+                       if n not in SKIP_DIRS)
+        return f"LIST {item[1]}:\n" + "\n".join(names[:500]), None
+    m = _RANGE_RE.match(item)
+    if m:
+        rel, a, b = norm_rel(root, m.group(1)), int(m.group(2)), int(m.group(3))
+        text = read_file(root, rel)
+        if text is None:
+            return f"{rel}: file not found", None
+        lines = text.splitlines(keepends=True)
+        return f"{rel} lines {a}-{min(b, len(lines))} of {len(lines)}:\n```\n{''.join(lines[a - 1:b])}```", None
+    if read_file(root, item) is None:
+        return f"{item}: file not found (check the file list)", None
+    return "", item
+
+
+def unseen_mentions(reply: str, root: str, shown: list[str], cfg) -> list[str]:
+    """Project files the model talks about but hasn't been shown."""
+    files = list_files(root, cfg.context_max_listed)
+    seen = {s.split(" (")[0] for s in shown}
+    return [f for f in mentioned_files(reply, files) if f not in seen]
+
 
 def parse_reply(text: str, root: str):
     edits = []
@@ -246,8 +330,11 @@ def parse_reply(text: str, root: str):
     deletes = [norm_rel(root, p) for p in _DELETE_RE.findall(text)]
     runs = [c.strip("`") for c in _RUN_RE.findall(text)]
     needs = [norm_rel(root, p) for p in _NEED_RE.findall(text)]
+    needs += [("GREP", g.strip("`")) for g in _GREP_RE.findall(text)]
+    needs += [("LIST", norm_rel(root, l) or ".") for l in _LIST_RE.findall(text)]
     first = min([m.start() for m in _BLOCK_RE.finditer(text)] +
-                [m.start() for r in (_DELETE_RE, _RUN_RE, _NEED_RE) for m in r.finditer(text)] + [len(text)])
+                [m.start() for r in (_DELETE_RE, _RUN_RE, _NEED_RE, _GREP_RE, _LIST_RE) for m in r.finditer(text)]
+                + [len(text)])
     explanation = text[:first].strip()
     # Drop a dangling path line right before the first block.
     if edits and explanation and explanation.splitlines()[-1].strip().replace("\\", "/").endswith(edits[0]["path"]):
