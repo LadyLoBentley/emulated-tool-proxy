@@ -531,6 +531,16 @@ class ContextMode(unittest.TestCase):
         self.assertIn("SEARCH text was not found", json.dumps(FakeUpstream.last_body["messages"]))
         self.assertEqual(ch["message"]["tool_calls"][0]["function"]["name"], "read")
 
+    def test_history_drops_refusals_and_reminders(self):
+        from etproxy import context_mode as cm
+        h = cm.render_history([
+            {"role": "system", "content": "You are an agent with tools."},
+            {"role": "user", "content": "fix app.py<system-reminder>use the todo tool</system-reminder>"},
+            {"role": "assistant", "content": "I'm sorry, the code and git repository are not attached."},
+            {"role": "user", "content": "try again"},
+        ], self.root)
+        self.assertEqual(h, [{"role": "user", "content": "fix app.py\n\ntry again"}])
+
     def test_plain_answer_and_missing_workspace(self):
         FakeUpstream.reply_queue = ["It is a calculator."]
         ch = self.ask([{"role": "system", "content": f"Working directory: {self.root}"},

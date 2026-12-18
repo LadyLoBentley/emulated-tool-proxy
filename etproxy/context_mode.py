@@ -36,9 +36,9 @@ SKIP_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", "dist", "bu
 BINARY_EXT = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".pdf", ".zip", ".gz", ".tar", ".exe", ".dll", ".so",
               ".dylib", ".class", ".jar", ".pyc", ".woff", ".woff2", ".ttf", ".mp3", ".mp4", ".lock", ".bin"}
 
-INSTRUCTIONS = """You are an expert software engineer helping the user with their project.
-The project's file list and the contents of the relevant files are included below as plain text.
-You do not need to access anything yourself: the user's editor applies your changes for you.
+INSTRUCTIONS = """You are an expert software engineer helping the user with their code.
+The user has pasted their file list and the relevant source files into this conversation below.
+Work directly from that pasted text. The user's editor applies the changes you write.
 
 HOW TO CHANGE CODE
 For each change, write the file path on its own line, then a SEARCH/REPLACE block:
@@ -70,6 +70,7 @@ _BLOCK_RE = re.compile(
 _NEED_RE = re.compile(r"^\s*NEED:\s*(.+?)\s*$", re.M)
 _DELETE_RE = re.compile(r"^\s*DELETE:\s*(.+?)\s*$", re.M)
 _RUN_RE = re.compile(r"^\s*RUN:\s*(.+?)\s*$", re.M)
+_REMINDER_RE = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
 _WORKDIR_RE = re.compile(r"Working directory:\s*(.+)")
 
 _pending_lock = threading.Lock()
@@ -194,7 +195,11 @@ def render_history(messages: list, root: str) -> list:
                 note = f"({name} result)\n{result[:4000]}"
             out.append({"role": "user", "content": note})
         else:
-            out.append({"role": "user", "content": em._content_text(m.get("content"))})
+            text = _REMINDER_RE.sub("", em._content_text(m.get("content"))).strip()
+            if text:
+                out.append({"role": "user", "content": text})
+    # Drop earlier refusals ("code is not attached") so the model doesn't repeat them.
+    out = [m for m in out if not (m["role"] == "assistant" and em.looks_like_refusal(m["content"]))]
     return em.merge_consecutive(out)
 
 
@@ -208,7 +213,7 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
     for pattern in cfg.context_include:
         wanted += [f for f in files if fnmatch.fnmatch(f, pattern) and f not in wanted]
 
-    parts = [f"# Project root: {root}", "# Files in the project", "\n".join(files) or "(empty)"]
+    parts = ["# Files in my project",  "\n".join(files) or "(empty)"]
     budget = cfg.context_max_chars
     shown = []
     for rel in wanted:
@@ -224,7 +229,7 @@ def build_context(root: str, history: list, extra: list[str], cfg) -> str:
         budget -= len(text)
         shown.append(rel)
         parts.append(f"# {rel}\n```\n{text}\n```")
-    return "\n\n".join(parts), shown
+    return "Here is my code:\n\n" + "\n\n".join(parts), shown
 
 
 # --------------------------------------------------------------------------

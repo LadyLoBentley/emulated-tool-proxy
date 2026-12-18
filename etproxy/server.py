@@ -404,8 +404,13 @@ class Handler(BaseHTTPRequestHandler):
             _dump(cfg, "context-request", req)
             log.info("context mode: round %d, %d file(s) shown: %s", round_no + 1, len(shown), ", ".join(shown) or "-")
             if cfg.log_prompt:
+                log.info("---- prompt sent to genAI.mil (%d messages) ----", len(req["messages"]))
                 for m in req["messages"]:
-                    log.info("[%s]\n%s", m["role"], em._content_text(m["content"])[-3000:])
+                    t = em._content_text(m["content"])
+                    if len(t) > 4000:
+                        t = t[:2000] + f"\n... [{len(t) - 4000} chars cut] ...\n" + t[-2000:]
+                    log.info("[%s]\n%s", m["role"], t)
+                log.info("---- end of prompt ----")
             with upstream_open(cfg, "/chat/completions", req, auth) as r:
                 resp = json.loads(r.read())
             base = {k: resp.get(k) for k in ("id", "created", "model") if resp.get(k) is not None} or base
