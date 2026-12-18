@@ -203,7 +203,7 @@ Also, if you see an error about a **certificate** (`CERTIFICATE_VERIFY_FAILED`),
 | `Address already in use` | The proxy is already running in another window, or change `"port"` in `proxy.jsonc` **and** `baseURL` in `opencode.jsonc`. |
 | `CERTIFICATE_VERIFY_FAILED` | See the certificate note in [About the CAC](#about-the-cac). |
 | `401` or `403` | The API key is wrong, missing or expired. Redo Step 3 in the proxy's window. |
-| `404` | The `baseURL` is probably wrong. Check the part before `/chat/completions`. |
+| `404` / "can't find endpoint" | The proxy window shows a `genAI.mil returned HTTP 404 for POST <address>` line with hints. If it says `stream=true`, the proxy switches to non-streaming automatically and tries again. If it mentions `native tools`, genAI.mil probably doesn't accept tool definitions directly, so switch back to `"mode": "emulate"`. Otherwise the `baseURL` or model name is probably wrong. |
 | `can't find the host` or `urlopen error [Errno 11001] getaddrinfo failed` | The computer can't look up genAI.mil's address. Check, in this order: (1) `baseURL` in `proxy.jsonc` is the real genAI.mil address, typed exactly; (2) this computer is on the RDTE network or VPN; (3) whether your network needs a web proxy. If it does, put it in `"proxy"` under `upstream` in `proxy.jsonc` (ask IT for the address). |
 | Not sure which address or file the proxy is using | Run `uv run python -m etproxy -c proxy.jsonc --check`. It prints the genAI.mil address, the file it was read from, and the other settings, then exits. |
 | `upstream unreachable` (other) | The computer can't reach genAI.mil. Check that you're on the RDTE network. |

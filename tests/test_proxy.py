@@ -390,3 +390,44 @@ class ConfigLoading(unittest.TestCase):
             os.chdir(cwd)
         self.assertIn("proxy.json", err.getvalue())
         self.assertIn("Keep just one settings file", err.getvalue())
+
+
+class NoStreamUpstream(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if body.get("stream"):
+            data = b'{"error": "endpoint not found"}'
+            self.send_response(404)
+        else:
+            data = json.dumps({"id": "x", "model": "m", "choices": [{"index": 0, "message": {
+                "role": "assistant", "content": "hello"}, "finish_reason": "stop"}]}).encode()
+            self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+class StreamFallback(unittest.TestCase):
+    def test_falls_back_to_non_stream_and_explains(self):
+        up = start(ThreadingHTTPServer(("127.0.0.1", 0), NoStreamUpstream))
+        cfg = Config(port=0, upstream_url=f"http://127.0.0.1:{up.server_address[1]}/v1", tool_mode="native")
+        px = start(make_server(cfg))
+        try:
+            url = f"http://127.0.0.1:{px.server_address[1]}/v1/chat/completions"
+            body = {"model": "m", "stream": True, "tools": TOOLS, "messages": [{"role": "user", "content": "hi"}]}
+            req = urllib.request.Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+            with self.assertLogs("etproxy", level="WARNING") as logs:
+                with urllib.request.urlopen(req) as r:
+                    raw = r.read().decode()
+            self.assertIn('"content": "hello"', raw)
+            out = "\n".join(logs.output)
+            self.assertIn("HTTP 404 for POST http://127.0.0.1", out)
+            self.assertIn("stream=true, 2 native tools", out)
+            self.assertIn("retrying without streaming", out)
+            self.assertFalse(cfg.upstream_stream)
+        finally:
+            px.shutdown(); up.shutdown()

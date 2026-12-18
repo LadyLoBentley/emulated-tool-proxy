@@ -21,9 +21,31 @@ log = logging.getLogger("etproxy")
 
 
 class UpstreamError(Exception):
-    def __init__(self, status: int, body: bytes):
+    def __init__(self, status: int, body: bytes, method: str = "", url: str = "", sent: dict | None = None):
         super().__init__(f"upstream returned HTTP {status}")
-        self.status, self.body = status, body
+        self.status, self.body, self.method, self.url = status, body, method, url
+        self.sent = sent or {}
+
+    def describe(self) -> str:
+        bits = []
+        if "stream" in self.sent:
+            bits.append(f"stream={str(bool(self.sent.get('stream'))).lower()}")
+        if self.sent.get("tools"):
+            bits.append(f"{len(self.sent['tools'])} native tools")
+        if self.sent.get("model"):
+            bits.append(f"model={self.sent['model']}")
+        msg = f"genAI.mil returned HTTP {self.status} for {self.method} {self.url}"
+        if bits:
+            msg += f" ({', '.join(bits)})"
+        msg += f". Response: {self.body[:300].decode('utf-8', 'replace')!r}"
+        if self.status in (400, 404, 405, 415, 422):
+            if self.sent.get("stream"):
+                msg += " Hint: the endpoint may not support streaming; set upstream.stream to false."
+            if self.sent.get("tools"):
+                msg += " Hint: it may not accept native tool definitions; use tools.mode \"emulate\"."
+            if self.status == 404 and not self.sent.get("stream") and not self.sent.get("tools"):
+                msg += " Hint: check upstream.baseURL and the model name."
+        return msg
 
 
 def _dump(cfg: Config, tag: str, data) -> None:
@@ -94,7 +116,7 @@ def upstream_open(cfg: Config, path: str, body: dict | None, auth: str | None, m
     try:
         return opener(cfg).open(req, timeout=cfg.timeout)
     except urllib.error.HTTPError as e:
-        raise UpstreamError(e.code, e.read()) from None
+        raise UpstreamError(e.code, e.read(), method, cfg.upstream_url + path, body) from None
 
 
 def iter_sse(resp):
@@ -182,6 +204,7 @@ class Handler(BaseHTTPRequestHandler):
                 with upstream_open(self.cfg, "/models", None, self.headers.get("Authorization"), "GET") as r:
                     self._send_json(r.status, r.read())
             except UpstreamError as e:
+                log.warning(e.describe())
                 self._send_json(e.status, e.body)
             except OSError as e:
                 msg = explain_unreachable(self.cfg, e)
@@ -238,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self._non_stream(new, auth, had_tools, client_stream)
         except UpstreamError as e:
-            log.warning("upstream HTTP %s: %s", e.status, e.body[:500])
+            log.warning(e.describe())
             self._send_json(e.status, e.body)
         except (BrokenPipeError, ConnectionResetError):
             log.info("client disconnected")
@@ -301,8 +324,14 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- streaming upstream ----
     def _stream(self, new: dict, auth, had_tools: bool):
-        new = dict(new, stream=True)
-        r = upstream_open(self.cfg, "/chat/completions", new, auth)
+        try:
+            r = upstream_open(self.cfg, "/chat/completions", dict(new, stream=True), auth)
+        except UpstreamError as e:
+            if e.status not in (400, 404, 405, 415, 422, 501):
+                raise
+            log.warning("%s -- retrying without streaming, and not streaming from now on", e.describe())
+            self.cfg.upstream_stream = False
+            return self._non_stream(new, auth, had_tools, True)
         self._start_sse()
         base, usage, finish = {}, None, None
         pending, tool_buf, in_tool = "", "", False
